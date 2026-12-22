@@ -599,6 +599,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(self._celular())
         if p == "/api/desfazer":
             return self._send_json({"ok": True, "pontos": desfazer.listar()})
+        if p == "/api/rendimento":
+            import acompanhamento
+            return self._send_json(acompanhamento.rendimento())
+        if p == "/relatorio":
+            import acompanhamento
+            mes = (qs.get("mes") or [""])[0]
+            if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", mes):
+                mes = _date.today().strftime("%Y-%m")
+            dados = acompanhamento.pagina(acompanhamento.dados_do_mes(mes)).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(dados)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(dados)
+            return
         if p == "/api/planejamento":
             import planejamento
             return self._send_json(planejamento.painel())
@@ -868,6 +884,10 @@ class Handler(BaseHTTPRequestHandler):
             if res["ok"]:
                 res = acesso_rede.ligar(_abrir_na_rede(self.server.server_address[1])) if body.get("ligar") else acesso_rede.desligar()
             return self._send_json({**res, **self._celular()}, 200 if res["ok"] else 400)
+        if p == "/api/planejamento/config":
+            import acompanhamento
+            res = acompanhamento.salvar(body)
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/objetivos":
             import planejamento
             res = planejamento.salvar_objetivo(body)

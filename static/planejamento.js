@@ -47,7 +47,62 @@
         <button type="button" class="link-btn" data-pl-excluir="${o.id}" data-testid="pl-excluir">Excluir</button></div>`).join("")
       || '<p class="muted">Nenhum objetivo ainda. Crie o primeiro abaixo.</p>';
     marcar($("pl-form").id.value);
+    renderReserva();
+    renderAporte();
   }
+
+  function renderReserva() {
+    const r = D.reserva, f = $("pl-res-form");
+    $("pl-res").innerHTML = r.cobre_meses == null ? '<p class="muted">Ainda não configurada.</p>'
+      : `<div class="pl-meta" data-testid="pl-res-resumo"><div><strong>Cobre ${r.cobre_meses.toLocaleString("pt-BR")} ${r.cobre_meses === 1 ? "mês" : "meses"}</strong> · ${brl(r.atual)} de ${brl(r.alvo)}</div>
+        <div class="pl-barra"><i style="width:${Math.min(r.pct, 100)}%"></i></div>
+        <div class="muted">${r.falta ? `Faltam ${brl(r.falta)} para ${r.meses_meta} meses` : "Reserva completa"}</div></div>`;
+    if (f.contains(document.activeElement)) return;
+    f.gasto_mensal.value = r.gasto_mensal ? n(r.gasto_mensal) : "";
+    f.reserva_meses.value = r.meses_meta;
+    $("pl-res-ativos").innerHTML = D.ativos.map((a) => `<label><input type="checkbox" value="${a.id}" data-testid="pl-res-ativo-${e(a.ticker)}" ${r.ativos.includes(a.id) ? "checked" : ""}> ${e(a.nome || a.ticker)} · ${brl(a.valor)}</label>`).join("");
+  }
+
+  function renderAporte() {
+    const a = D.aportes, f = $("pl-ap-form");
+    if (!f.contains(document.activeElement)) f.aporte_meta.value = a.meta ? n(a.meta) : "";
+    $("pl-ap").innerHTML = `<div class="table-wrap"><table class="ca-tab" data-testid="pl-tab-aporte"><thead><tr><th>Mês</th><th class="num">Entrou</th><th class="num">Saiu</th>
+        <th class="num">Saldo</th><th class="num">Da meta</th></tr></thead><tbody>${a.meses.map((m) => `<tr><td>${mesBR(m.mes)}${m.parcial ? ' <span class="muted">(parcial)</span>' : ""}</td>
+        <td class="num">${brl(m.entrou)}</td><td class="num">${brl(m.saiu)}</td><td class="num">${sinal(m.liquido)}</td>
+        <td class="num">${m.pct == null ? "—" : `<span class="${m.pct >= 100 ? "pos" : ""}">${n(m.pct)}%</span>`}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+
+  async function carregarRendimento() {
+    const pct = (v) => (v == null ? "—" : n(v) + "%");
+    $("pl-rend").innerHTML = '<p class="muted">Calculando...</p>';
+    try {
+      const r = await (await fetch("/api/rendimento", { cache: "no-store" })).json();
+      $("pl-rend").innerHTML = !r.periodos.length ? '<p class="muted">Ainda não há meses fechados para comparar.</p>'
+        : r.periodos.map((p) => `<div class="pl-meta" data-testid="pl-rend-periodo"><div><strong>${p.rotulo}</strong> <span class="muted">(${mesBR(p.de)} a ${mesBR(p.ate)})</span></div>
+            <div>Carteira ${pct(p.carteira_pct)} · CDI ${pct(p.cdi_pct)} · IPCA ${pct(p.ipca_pct)}</div>
+            <div class="${p.real_pct >= 0 ? "pos" : "neg"}">${p.real_pct >= 0 ? "Ganhou da inflação em " : "Perdeu da inflação em "}${n(Math.abs(p.real_pct))}%</div></div>`).join("")
+          + `<div class="table-wrap"><table class="ca-tab" data-testid="pl-tab-rendimento"><thead><tr><th>Mês</th><th class="num">Carteira</th><th class="num">CDI</th><th class="num">IPCA</th></tr></thead>
+            <tbody>${r.meses.map((m) => `<tr><td>${mesBR(m.mes)}${m.parcial ? ' <span class="muted">(parcial)</span>' : ""}</td><td class="num">${pct(m.carteira)}</td><td class="num">${pct(m.cdi)}</td><td class="num">${pct(m.ipca)}</td></tr>`).join("")}</tbody></table></div>`;
+    } catch (err) {
+      $("pl-rend").innerHTML = `<p class="neg">Não deu para comparar (${e(err.message)}).</p>`;
+    }
+  }
+
+  async function salvarConfig(form, corpo) {
+    const r = await (await fetch("/api/planejamento/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) })).json();
+    form.querySelector('[role="alert"]').textContent = r.ok ? "" : r.erro;
+    if (r.ok) { document.activeElement?.blur(); await carregar(); window.toast?.("Salvo.", "ok"); }
+  }
+  $("pl-res-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const f = ev.currentTarget;
+    salvarConfig(f, { gasto_mensal: f.gasto_mensal.value, reserva_meses: f.reserva_meses.value,
+      reserva_ativos: [...f.querySelectorAll("#pl-res-ativos input:checked")].map((c) => c.value) });
+  });
+  $("pl-ap-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    salvarConfig(ev.currentTarget, { aporte_meta: ev.currentTarget.aporte_meta.value });
+  });
 
   // as caixas de escolha dos ativos: quem já está em outro objetivo diz qual, para a pessoa saber que vai mudar de lugar
   function marcar(id) {
@@ -95,8 +150,10 @@
     } catch (err) { console.error(err); }
   }
 
-  window.ganchoAba("planejamento", carregar);
+  $("pl-rel-mes").value = new Date().toLocaleDateString("sv-SE").slice(0, 7);
+  const abrirAba = () => { carregar(); carregarRendimento(); };
+  window.ganchoAba("planejamento", abrirAba);
   window.ganchoAba("carteira", avisar);
-  if ($("tab-planejamento").classList.contains("active")) carregar();
+  if ($("tab-planejamento").classList.contains("active")) abrirAba();
   if ($("tab-carteira").classList.contains("active")) avisar();
 })();

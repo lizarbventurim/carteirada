@@ -196,6 +196,7 @@ def painel() -> dict:
         por_mes = {m["periodo"]: m["valor"] for m in dashboard_dividendos()["series"]["mensal"]}
     except Exception:
         por_mes = {}
-    return {"ok": True, "vencimentos": vencimentos(itens), "objetivos": objetivos(itens), "renda_fixa": renda_fixa(itens), "fechamentos": fechamentos(por_mes),
+    import acompanhamento
+    return {"ok": True, **acompanhamento.painel(itens), "vencimentos": vencimentos(itens), "objetivos": objetivos(itens), "renda_fixa": renda_fixa(itens), "fechamentos": fechamentos(por_mes),
             "ativos": [{"id": i.get("id"), "ticker": i.get("ticker"), "nome": i.get("nome"),
                         "valor": round(float(i.get("valor_atual") or 0), 2)} for i in itens if i.get("id") is not None]}

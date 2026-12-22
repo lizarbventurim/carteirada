@@ -3905,8 +3905,9 @@ body.bv-sinc .bv .bv-palco, body.bv-sinc .bv .bv-fundo { display: none; }
 /* Planejamento */
 #pl-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
 #tab-planejamento .card, #pl-aviso { margin-bottom: 18px; }
-#pl-ativos { display: flex; flex-wrap: wrap; gap: 6px 16px; border: 0; padding: 0; width: 100%; }
-#pl-ativos label { display: inline-flex; align-items: center; gap: 6px; }
+#pl-res-ativos { grid-column: 1 / -1; flex-basis: 100%; }
+#pl-ativos, #pl-res-ativos { display: flex; flex-wrap: wrap; gap: 6px 16px; border: 0; padding: 0; width: 100%; }
+#pl-ativos label, #pl-res-ativos label { display: inline-flex; align-items: center; gap: 6px; }
 .pl-barra { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; margin: 6px 0; }
 .pl-barra i { display: block; height: 100%; background: currentColor; }
 .pl-meta { padding: 12px 0; border-bottom: 1px solid var(--line); }
