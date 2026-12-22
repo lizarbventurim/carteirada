@@ -243,6 +243,26 @@ def _fechamento_no_dia(tk: str, dia: str) -> float | None:
         return None
 
 
+def _pares_de_troca(lista: list[dict]) -> dict[str, str]:
+    """{código: código novo} das trocas do dia que a lista de sucessões conhece, para o que sai e para o que entra. O que
+    ela não conhece (incorporação entre empresas diferentes) fica junto, num pote só."""
+    from bolsa_sucessoes import SUCESSOES
+    seguinte = {antigo: novo for antigo, novo, _, _ in SUCESSOES}
+    entram = {m["ticker"].upper() for m in lista if m["tipo"] == "incorporacao_entrada"}
+    par = {}
+    for m in lista:
+        if m["tipo"] != "incorporacao_saida":
+            continue
+        tk, vistos = m["ticker"].upper(), set()
+        novo = tk
+        while novo in seguinte and novo not in vistos and novo not in entram - {tk}:
+            vistos.add(novo)
+            novo = seguinte[novo]
+        if novo != tk and novo in entram:
+            par[tk] = par[novo] = novo
+    return par
+
+
 def processar(movs: list[dict], preco_do_dia=None) -> dict:
     """Percorre o livro em ordem e devolve as vendas com resultado, as posições por dia e os avisos.
 
@@ -326,19 +346,24 @@ def processar(movs: list[dict], preco_do_dia=None) -> dict:
                      for m in lista if _OPCAO.match(m["ticker"].upper()) and m["tipo"] in ("compra", "venda")}
         # eventos de quantidade primeiro (valem para o dia todo). Incorporação ou troca de código: o custo das ações que
         # saem passa inteiro para as que entram, sem venda e sem imposto (só muda o papel e a quantidade)
-        pote_incorp, entradas_incorp = 0.0, sum(float(m["quantidade"] or 0) for m in lista if m["tipo"] == "incorporacao_entrada")
+        # com mais de uma troca no dia (ELET3→AXIA3 e ELET6→AXIA6), cada par tem o seu pote de custo
+        par = _pares_de_troca(lista)
+        pote, entradas = defaultdict(float), defaultdict(float)
+        for m in lista:
+            if m["tipo"] == "incorporacao_entrada":
+                entradas[par.get(m["ticker"].upper())] += float(m["quantidade"] or 0)
         for m in sorted(lista, key=lambda m: m["tipo"] != "incorporacao_saida"):
             tk, t, x = m["ticker"].upper(), m["tipo"], float(m["quantidade"] or 0)
             p = pos.setdefault(tk, {"qtd": 0.0, "custo": 0.0})
             if t == "incorporacao_saida" and x > 0:
                 fatia = min(1.0, x / p["qtd"]) if p["qtd"] > 1e-9 else 0.0
-                pote_incorp += p["custo"] * fatia
+                pote[par.get(tk)] += p["custo"] * fatia
                 p["custo"] -= p["custo"] * fatia
                 p["qtd"] = max(0.0, p["qtd"] - x)
                 if fatia == 0.0:
                     avisos.append(f"{tk}: saída por incorporação em {dia[8:10]}/{dia[5:7]}/{dia[:4]} sem posição no histórico; confira o extrato.")
             elif t == "incorporacao_entrada" and x > 0:
-                recebe = pote_incorp * (x / entradas_incorp) if entradas_incorp else 0.0
+                recebe = pote[par.get(tk)] * (x / entradas[par.get(tk)]) if entradas[par.get(tk)] else 0.0
                 p["qtd"] += x
                 p["custo"] += recebe
                 if recebe == 0:

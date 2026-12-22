@@ -310,13 +310,14 @@ def interpretar(linhas: list[list]) -> dict:
             if q and credito:
                 movs.append({"ticker": tk, "data": dia, "tipo": "bonificacao", "quantidade": q, "preco": 0.0, "origem": "B3 movimentação"})
         elif mov.startswith("fracao em ativos"):
-            if q and not credito:  # fração que a B3 leiloou: sai da posição (o dinheiro vem no "leilão de fração")
-                movs.append({"ticker": tk, "data": dia, "tipo": "venda", "quantidade": q, "preco": 0.0, "origem": "B3 movimentação (fração)"})
+            if not credito:  # fração que a B3 leiloou: sai da posição (o dinheiro vem no "leilão de fração")
+                # a B3 às vezes escreve 0 na quantidade (0,1 de uma bonificação): ela sai do leilão, logo abaixo
+                movs.append({"ticker": tk, "data": dia, "tipo": "venda", "quantidade": q or 0.0, "preco": 0.0, "origem": "B3 movimentação (fração)"})
         elif mov.startswith("leilao de fracao") and credito:
             valor = _num(get(ln, "valor da operacao", "valor"))
             if not valor and q and px:
                 valor = q * px
-            leiloes.append({"ticker": tk, "data": dia, "quantidade": q or 0.0, "valor": valor or 0.0})
+            leiloes.append({"ticker": tk, "data": dia, "quantidade": q or 0.0, "valor": valor or 0.0, "preco": px or 0.0})
         elif mov.startswith("recibo de subscricao") and credito:
             # subscrição exercida: o recibo (já no código definitivo) entra como compra pelo preço da subscrição. As linhas
             # de "Atualização" (recibo → papel) e de exercício do direito não mudam nada e são ignoradas
@@ -439,11 +440,17 @@ def _precificar_fracoes(movs: list[dict], leiloes: list[dict]) -> list[dict]:
         cand = [(i, l) for i, l in enumerate(leiloes) if i not in usados and l["ticker"] == m["ticker"] and l["valor"] > 0
                 and m["data"] <= l["data"] <= (date.fromisoformat(m["data"]) + timedelta(days=120)).isoformat()]
         cand.sort(key=lambda x: (abs(x[1]["quantidade"] - m["quantidade"]) > 1e-6, x[1]["data"]))
+        if not m["quantidade"]:
+            cand = [(i, l) for i, l in cand if l.get("preco")]
         if cand:
             i, l = cand[0]
             usados.add(i)
+            if not m["quantidade"]:
+                m["quantidade"] = round(l["valor"] / l["preco"], 2)
             m["preco"] = round(l["valor"] / m["quantidade"], 6)
             m["origem"] = "B3 movimentação (fração, preço do leilão)"
+            continue
+        if not m["quantidade"]:
             continue
         try:
             import livro_eventos
@@ -453,6 +460,7 @@ def _precificar_fracoes(movs: list[dict], leiloes: list[dict]) -> list[dict]:
         if px:
             m["preco"] = round(px, 6)
             m["origem"] = "B3 movimentação (fração, preço do fechamento: o leilão não está no extrato)"
+    movs[:] = [m for m in movs if m["quantidade"] or m["origem"] != "B3 movimentação (fração)"]
     return [l for i, l in enumerate(leiloes) if i not in usados and l["valor"] > 0]
 
 
