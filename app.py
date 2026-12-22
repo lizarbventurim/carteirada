@@ -582,6 +582,12 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/carteira/sem-data":   # papéis digitados sem dizer desde quando: proventos e imposto precisam da data
             import lancamentos
             return self._send_json({"ok": True, "itens": lancamentos.sem_data()})
+        if p == "/api/cripto/moedas":
+            from cripto_ao_vivo import moedas
+            try:
+                return self._send_json({"ok": True, "moedas": moedas()})
+            except Exception:
+                return self._send_json({"ok": False, "moedas": []})
         if p == "/api/carteira/preco-no-dia":
             import lancamentos
             return self._send_json(lancamentos.preco_no_dia((qs.get("ticker") or [""])[0], (qs.get("data") or [""])[0]))
@@ -1081,6 +1087,19 @@ class Handler(BaseHTTPRequestHandler):
             res = lancamentos.lancar(str(body.get("ticker") or ""), str(body.get("tipo") or ""), str(body.get("data") or ""),
                                      body.get("quantidade"), body.get("preco"), desde=str(body.get("desde") or ""),
                                      corretora=str(body.get("corretora") or ""), custos=body.get("custos"))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+        if p == "/api/carteira/cripto":
+            import lancamentos
+            res = lancamentos.comprar_cripto(str(body.get("ticker") or ""), str(body.get("data") or ""), body.get("quantidade"),
+                                             body.get("total"), corretora=str(body.get("corretora") or ""))
+            if res.get("ok") and os.environ.get("CARTEIRADA_SKIP_AUTO") != "1":
+                def _cotar():
+                    try:
+                        atualizar_cotacoes()
+                        coletar_historico_ativo_politica(res["ticker"], classe="cripto")
+                    finally:
+                        vivo.envelhecer()
+                threading.Thread(target=_cotar, daemon=True).start()
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/carteira/datas":
             import lancamentos

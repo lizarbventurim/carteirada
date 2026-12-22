@@ -239,6 +239,9 @@
     let S = { carteira: { quantidade: p.quantidade, preco_medio: p.preco_medio, desde: "" }, precisa_inicial: false, movimentacoes: [] };
     try { const r = await (await fetch("/api/carteira/lancamentos?ticker=" + encodeURIComponent(p.ticker), { cache: "no-store" })).json(); if (r.ok) S = r; } catch (_) {}
     let tipo = tipoInicial === "venda" ? "venda" : "compra";
+    const cripto = p.classe === "cripto";   // a corretora de cripto mostra o total, não o preço da unidade
+    const corretoras = [...new Set([...(S.corretoras || []), ...(cripto ? CORRETORAS_CRIPTO : [])])];
+    const ultimaCorretora = cripto ? ([...S.movimentacoes].reverse().find((m) => m.instituicao)?.instituicao || "") : (S.corretoras || [])[0] || "";
     const q0 = Number(S.carteira.quantidade) || 0, pm0 = Number(S.carteira.preco_medio) || 0, hoje = hojeISO();
     const historico = () => S.movimentacoes.length
       ? `<ul class="lc-linhas">${S.movimentacoes.map((m) => `<li><span class="num">${dataBR(m.data)}</span><span class="mov-tipo ${m.tipo === "venda" ? "venda" : m.tipo === "compra" ? "compra" : ""}">${e(m.tipo)}</span>
@@ -248,9 +251,10 @@
     const campos = `<input type="hidden" name="ticker" value="${e(p.ticker)}"><input type="hidden" name="tipo" value="${tipo}">
       ${alternador([["compra", "Comprei"], ["venda", "Vendi"]], tipo)}
       <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" inputmode="decimal" required placeholder="100"></label>
-      <label class="fld"><span>Preço por unidade, em R$</span><input name="preco" type="number" step="any" min="0" inputmode="decimal" required value="${p.preco != null ? Number(p.preco).toFixed(2) : ""}"></label>
+      ${cripto ? `<label class="fld"><span>Total pago (ou recebido), em R$</span><input name="total" data-testid="lc-total" type="text" inputmode="decimal" autocomplete="off" required></label>`
+        : `<label class="fld"><span>Preço por unidade, em R$</span><input name="preco" type="number" step="any" min="0" inputmode="decimal" required value="${p.preco != null ? Number(p.preco).toFixed(2) : ""}"></label>`}
       <label class="fld"><span>Data da operação</span><input name="data" type="date" required max="${hoje}" value="${hoje}"></label>
-      <label class="fld"><span>Corretora</span><input name="corretora" list="lc-corretoras" autocomplete="off" placeholder="Onde você operou" value="${e((S.corretoras || [])[0] || "")}"><datalist id="lc-corretoras">${(S.corretoras || []).map((c) => `<option value="${e(c)}">`).join("")}</datalist></label>
+      <label class="fld"><span>Corretora</span><input name="corretora" list="lc-corretoras" autocomplete="off" placeholder="Onde você operou" value="${e(ultimaCorretora)}"><datalist id="lc-corretoras">${corretoras.map((c) => `<option value="${e(c)}">`).join("")}</datalist></label>
       <label class="fld fld-wide"><span>Custos da nota, em R$ (opcional)</span><input name="custos" type="text" inputmode="decimal" autocomplete="off" placeholder="corretagem + emolumentos + liquidação: reduzem o imposto"></label>
       ${S.precisa_inicial ? `<label class="fld fld-wide"><span>Desde quando você tem as ${qtd(q0)} que já estão na carteira</span><input name="desde" type="date" max="${hoje}" value="${e(S.carteira.desde || hoje)}"></label>` : ""}
       <div class="lc-conta" id="lc-conta"></div>
@@ -262,7 +266,7 @@
       extra: `<button type="button" class="pill-btn ce-remover" data-ce-remover>Tirar da carteira</button>`,
       aoAbrir: (dlg, form) => {
         const pinta = () => {
-          const q = num(form.quantidade.value), px = num(form.preco.value), venda = tipo === "venda";
+          const q = num(form.quantidade.value), px = cripto ? (q > 0 ? num(form.total.value) / q : 0) : num(form.preco.value), venda = tipo === "venda";
           const q1 = venda ? q0 - q : q0 + q;
           const pm1 = venda ? pm0 : (q0 + q > 0 ? (q0 * pm0 + q * px) / (q0 + q) : 0);
           const passou = venda && q > q0 + 1e-9;
@@ -271,7 +275,7 @@
             <div><small>Hoje</small><b class="num">${qtd(q0)}</b><span class="num">preço médio ${brl(pm0)}</span></div>
             <i aria-hidden="true">→</i>
             <div class="${passou ? "lc-erro" : ""}"><small>Depois</small><b class="num">${passou ? "—" : qtd(Math.max(0, q1))}</b><span class="num">${passou ? `você tem ${qtd(q0)}` : q1 <= 1e-9 && venda && q > 0 ? "sai da carteira" : "preço médio " + brl(pm1)}</span></div>
-            ${venda ? `<p class="lc-res"><span>Resultado desta venda</span><b class="num ${cls(res)}">${res == null || passou ? "—" : (res > 0 ? "+" : "") + brl(res)}</b></p>` : `<p class="lc-res"><span>Total da compra</span><b class="num">${q > 0 && px > 0 ? brl(q * px) : "—"}</b></p>`}`;
+            ${venda ? `<p class="lc-res"><span>Resultado desta venda</span><b class="num ${cls(res)}">${res == null || passou ? "—" : (res > 0 ? "+" : "") + brl(res)}</b></p>` : `<p class="lc-res"><span>${cripto ? "Preço por " + e(p.ticker) : "Total da compra"}</span><b class="num">${q > 0 && px > 0 ? brl(cripto ? px : q * px) : "—"}</b></p>`}`;
           form.querySelector('button[type="submit"]').textContent = venda ? "Lançar venda" : "Lançar compra";
         };
         dlg.addEventListener("click", async (ev) => {
@@ -287,6 +291,7 @@
         form.addEventListener("input", pinta); pinta();
       },
       aoEnviar: async (v, dlg) => {
+        if (cripto) v.preco = num(v.total) / Number(v.quantidade);
         const r = await post("/api/carteira/lancar", v);
         if (!r.ok) { dlg.erro(r.erro || "Não deu para lançar."); return false; }
         const pos = r.posicao || {};

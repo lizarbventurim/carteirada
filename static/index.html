@@ -222,8 +222,6 @@
 
         <!-- cadastro de ativo: abre na gaveta, chamado pelo botão do card "Suas posições" e pelo "Novo ativo" do Início -->
         <form id="form-add" class="add-form" data-recolher="Adicionar ativo" data-botao="aqui" data-ajuda="Ações, FIIs, ETFs e cripto precisam só do código, da quantidade e de quanto você pagou. Renda fixa pede também o indexador e a taxa.">
-          <label class="fld"><span>Código do ativo</span><input name="ticker" placeholder="PETR4, MXRF11, AAPL, BTC" required autocomplete="off" autocapitalize="characters" /></label>
-          <label class="fld"><span>Nome (opcional)</span><input name="nome" placeholder="Petrobras PN" autocomplete="off" /></label>
           <label class="fld fld-wide"><span>Classe</span>
             <select name="classe">
               <option value="acao_br">Ação</option>
@@ -233,11 +231,13 @@
               <option value="cripto">Cripto</option>
               <option value="renda_fixa">Renda fixa</option>
             </select></label>
+          <label class="fld"><span class="nao-cripto">Código do ativo</span><span class="so-cripto">Moeda</span><input name="ticker" placeholder="PETR4, MXRF11, AAPL, BTC" required autocomplete="off" autocapitalize="characters" /></label>
+          <label class="fld nao-cripto"><span>Nome (opcional)</span><input name="nome" placeholder="Petrobras PN" autocomplete="off" /></label>
           <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" placeholder="100" required inputmode="decimal" /></label>
-          <label class="fld fld-wide nao-rf"><span>Desde quando você tem</span><input name="desde" type="date" />
+          <label class="fld fld-wide nao-rf nao-cripto"><span>Desde quando você tem</span><input name="desde" type="date" />
             <small class="fld-dica" id="add-desde-dica">É dessa data em diante que os proventos e o imposto contam este papel.</small></label>
-          <label class="fld"><span>Preço médio pago, em R$</span><input name="preco_medio" type="number" step="any" min="0" placeholder="32,50" required inputmode="decimal" /></label>
-          <label class="fld"><span>Setor (opcional)</span><input name="setor" placeholder="Petróleo e gás" autocomplete="off" /></label>
+          <label class="fld nao-cripto"><span>Preço médio pago, em R$</span><input name="preco_medio" type="number" step="any" min="0" placeholder="32,50" required inputmode="decimal" /></label>
+          <label class="fld nao-cripto"><span>Setor (opcional)</span><input name="setor" placeholder="Petróleo e gás" autocomplete="off" /></label>
           <label class="fld fld-wide so-rf"><span>Indexador da renda fixa</span>
             <select name="indexador">
               <option value="">Não informar</option>
@@ -249,6 +249,11 @@
           <label class="fld so-rf"><span>Taxa ao ano (6,5 ou 110 para % do CDI)</span><input name="taxa_anual" type="number" step="any" placeholder="6,5" inputmode="decimal" /></label>
           <label class="fld so-rf"><span>Data da aplicação</span><input name="data_aplicacao" type="date" /></label>
           <label class="fld so-rf"><span>Vencimento</span><input name="data_vencimento" type="date" /></label>
+          <label class="fld so-cripto"><span>Total que você pagou, em R$</span><input name="total" data-testid="add-cripto-total" type="text" inputmode="decimal" autocomplete="off" placeholder="57,41" required /></label>
+          <label class="fld so-cripto"><span>Data da compra</span><input name="data" data-testid="add-cripto-data" type="date" required /></label>
+          <label class="fld so-cripto"><span>Corretora</span><input name="corretora" data-testid="add-cripto-corretora" list="add-cripto-corretoras" autocomplete="off" placeholder="Nubank, Binance..." /></label>
+          <p class="muted fld-wide so-cripto" id="add-cripto-conta" data-testid="add-cripto-conta"></p>
+          <datalist id="cripto-moedas"></datalist><datalist id="add-cripto-corretoras"></datalist>
           <button type="submit" class="pill-btn pill-orange">Salvar ativo</button>
         </form>
 
