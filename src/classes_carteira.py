@@ -76,3 +76,30 @@ def reclassificar_etfs(db_path: str | None = None) -> int:
             # a meta de "Exterior / ETFs" foi definida quando os ETFs moravam ali: a tela pede para conferir
             c.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('aviso_meta_exterior', '1')")
     return movidos
+
+
+def reclassificar_fiis(db_path: str | None = None) -> int:
+    """Uma vez por banco: FII, Fiagro ou FI-Infra que entrou como Ação (o papel chegou antes do catálogo) passa para
+    FIIs. Onde o histórico de pregões da B3 é claro, ele vale mais que o catálogo, como no imposto. Espera o catálogo
+    existir; depois de feita, nunca mais mexe na classe que a pessoa escolheu."""
+    from db import conectar
+    from imposto import _registro_b3, _tipo_pela_b3
+    fundos = ("fii", "fiagro", "fi_infra")
+    with conectar(db_path) as c:
+        if c.execute("SELECT 1 FROM config WHERE chave = 'fii_classe_corrigida'").fetchone():
+            return 0
+        if not c.execute("SELECT 1 FROM mercado_ativos WHERE classe = 'fii' LIMIT 1").fetchone():
+            return 0
+        movidos = 0
+        for (tk,) in c.execute("SELECT DISTINCT UPPER(ticker) FROM ativos WHERE classe = 'acao_br'").fetchall():
+            m = c.execute("SELECT classe, COALESCE(nome_empresarial, '') || ' ' || COALESCE(nome_comercial, '') "
+                          "FROM mercado_ativos WHERE ticker = ?", (tk,)).fetchone()
+            classe, nome = (m[0], m[1]) if m else (None, "")
+            reg = _registro_b3(tk)
+            tipo = (_tipo_pela_b3(reg, nome, classe) if reg else None) or classe
+            if tipo not in fundos:
+                continue
+            movidos += c.execute("UPDATE ativos SET classe = 'fii' WHERE UPPER(ticker) = ? AND classe = 'acao_br'", (tk,)).rowcount
+            c.execute("UPDATE ativos_catalogo SET classe = 'fii' WHERE UPPER(ticker) = ? AND classe = 'acao_br'", (tk,))
+        c.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('fii_classe_corrigida', ?)", (str(movidos),))
+    return movidos

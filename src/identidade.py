@@ -708,6 +708,8 @@ def identificar_ativo(
         eh_b3 = bool(re.fullmatch(rf"{TICKER_B3}F?", tk))
         bolsa = "B3" if eh_b3 else reg["bolsa"]
         moeda = "BRL" if eh_b3 else reg["moeda"]
+        if classe == "acao_br" and sid.startswith("fii_"):   # "acao_br" é o padrão de quem chama sem saber a classe
+            classe = "fii"
         return {
             "ativo_id": f"{bolsa}:{tk}",
             "ticker": tk,

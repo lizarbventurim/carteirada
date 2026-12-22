@@ -322,6 +322,13 @@ def _classificar(conn, ticker: str) -> tuple[str, str, str]:
         except Exception:
             ident = {}
         nome, classe, setor = ident.get("companhia") or ticker, ident.get("classe") or "acao_br", ident.get("setor_nome") or "Geral"
+        try:   # catálogo ainda não coletado: o histórico de pregões da B3 sabe quem é FII, Fiagro, ETF ou BDR
+            import imposto
+            tipo = imposto.classificar(ticker)["tipo"]
+        except Exception:
+            tipo = ""
+        if tipo in ("fii", "fiagro", "fi_infra", "etf", "etf_rf", "bdr"):
+            classe = "etf" if tipo == "etf_rf" else tipo
     from classes_carteira import classe_da_carteira
     classe = classe_da_carteira(classe)
     if classe == "renda_fixa":   # renda fixa tem cadastro próprio (indexador e taxa); compra na bolsa nunca cai nela
