@@ -137,5 +137,17 @@ class RendaFixa(Base):
         self.assertIsNone(pl.renda_fixa(self.ITENS[2:], HOJE, self.db))
 
 
+class CorrigirAplicado(Base):
+    def test_corrigir_o_aplicado_nao_vira_dinheiro_novo_nem_perda_no_mes(self):
+        with db.conectar(self.db) as c:
+            c.execute("INSERT INTO snapshots_patrimonio (data, valor_total_brl, total_investido_brl, detalhe_json, criado_em) VALUES (?,?,?,?,?)",
+                      ("2026-02-28", 1200, 1200, json.dumps({"rf": {"CAIXINHA": [1200, 1200]}}), "x"))
+        pl.corrigir_aplicado("CAIXINHA", 1200, 1000, self.db)
+        with db.conectar(self.db) as c:
+            f = c.execute("SELECT total_investido_brl, detalhe_json FROM snapshots_patrimonio").fetchone()
+        self.assertEqual(f["total_investido_brl"], 1000)
+        self.assertEqual(json.loads(f["detalhe_json"])["rf"]["CAIXINHA"], [1200, 1000])
+
+
 if __name__ == "__main__":
     unittest.main()

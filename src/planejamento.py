@@ -166,6 +166,28 @@ def renda_fixa(itens: list[dict], hoje: date | None = None, db_path: str | None 
             "mes": mes, "desde": base[0] if mes is not None else None}
 
 
+def corrigir_aplicado(ticker: str, antes: float, depois: float, db_path: str | None = None) -> None:
+    """A pessoa corrigiu quanto tinha aplicado (não pôs nem tirou dinheiro): as fotos guardadas passam a usar o valor
+    certo, para a correção não aparecer como dinheiro novo nem como perda no mês."""
+    delta = depois - antes
+    if abs(delta) < 0.005:
+        return
+    with conectar(db_path) as conn:
+        for f in conn.execute("SELECT data, total_investido_brl, detalhe_json FROM snapshots_patrimonio").fetchall():
+            try:
+                det = json.loads(f["detalhe_json"] or "{}")
+            except ValueError:
+                continue
+            posicoes = det.get("posicoes") or {}
+            rf = det.get("rf") or {}
+            if ticker not in rf and ticker not in posicoes:   # foto de antes de ele entrar na carteira
+                continue
+            if ticker in rf:
+                rf[ticker][1] = round(rf[ticker][1] + delta, 2)
+            conn.execute("UPDATE snapshots_patrimonio SET total_investido_brl = ?, detalhe_json = ? WHERE data = ?",
+                         (round(float(f["total_investido_brl"] or 0) + delta, 2), json.dumps(det, ensure_ascii=False), f["data"]))
+
+
 def painel() -> dict:
     from dividendos import dashboard_dividendos
     from lobos import consolidar_carteira
