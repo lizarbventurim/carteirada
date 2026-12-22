@@ -9,18 +9,26 @@ Aqui cada endereço tem poucos segundos para atender, IPv6 e IPv4 se alternam, e
 fila por alguns minutos. O último endereço da fila sempre recebe o tempo inteiro: numa rede lenta de verdade o
 pedido continua funcionando como antes.
 
+O Python do python.org no Mac vem sem certificado raiz nenhum até rodar o "Install Certificates", e aí todo HTTPS
+falha com CERTIFICATE_VERIFY_FAILED. Nesse caso o app usa os certificados do próprio macOS, sem desligar a
+verificação.
+
 Basta importar este módulo: a troca vale para todo `urllib.request.urlopen` do processo.
 """
 from __future__ import annotations
 
 import http.client
+import os
 import socket
+import ssl
+import sys
 import threading
 import time
 import urllib.request
 
 LIMITE_CONEXAO_S = 3.0   # tempo que um endereço tem para atender quando ainda há outro para tentar
 CASTIGO_S = 600          # um endereço que falhou fica no fim da fila por este tempo
+CERTIFICADOS_MACOS = "/etc/ssl/cert.pem"
 
 _ruins: dict[tuple, float] = {}
 _trava = threading.Lock()
@@ -112,13 +120,23 @@ class _ManipuladorHTTPS(urllib.request.HTTPSHandler):
         return self.do_open(_HTTPS, req, **extras)
 
 
+def completar_certificados(ctx: ssl.SSLContext) -> bool:
+    """Num Mac com o Python sem nenhum certificado raiz, carrega os do sistema. Diz se precisou."""
+    if sys.platform != "darwin" or ctx.cert_store_stats()["x509_ca"] or not os.path.exists(CERTIFICADOS_MACOS):
+        return False
+    ctx.load_verify_locations(CERTIFICADOS_MACOS)
+    return True
+
+
 def instalar() -> bool:
     """Troca a conexão padrão do urllib uma vez por processo. Se esta versão do Python não deixar, fica a padrão."""
     global _instalado
     if _instalado:
         return True
     try:
-        urllib.request.install_opener(urllib.request.build_opener(_ManipuladorHTTP, _ManipuladorHTTPS))
+        ctx = ssl.create_default_context()
+        https = _ManipuladorHTTPS(context=ctx) if completar_certificados(ctx) else _ManipuladorHTTPS()
+        urllib.request.install_opener(urllib.request.build_opener(_ManipuladorHTTP, https))
         _instalado = True
     except Exception:
         return False

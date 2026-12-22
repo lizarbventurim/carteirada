@@ -24,6 +24,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
+import rede
 from db import conectar, agora_iso
 
 BRT = timezone(timedelta(hours=-3))
@@ -231,6 +232,7 @@ def _criar_conexao_smtp(
         raise ValueError("Modo sem criptografia só é permitido para servidor de teste local (127.0.0.1/localhost).")
 
     ctx = ssl.create_default_context()
+    rede.completar_certificados(ctx)
     if not validar_certificado and eh_local:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE

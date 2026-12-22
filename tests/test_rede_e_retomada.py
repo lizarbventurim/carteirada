@@ -45,6 +45,40 @@ class SoqueteFalso:
         pass
 
 
+class ContextoFalso:
+    def __init__(self, autoridades):
+        self.autoridades = autoridades
+        self.carregados = []
+
+    def cert_store_stats(self):
+        return {"x509_ca": self.autoridades}
+
+    def load_verify_locations(self, cafile):
+        self.carregados.append(cafile)
+
+
+class TestCertificados(unittest.TestCase):
+    """O Python do python.org no Mac vem sem nenhum certificado raiz até rodar o Install Certificates."""
+
+    def completar(self, autoridades, plataforma="darwin", existe=True):
+        ctx = ContextoFalso(autoridades)
+        with mock.patch.object(rede.sys, "platform", plataforma), \
+                mock.patch.object(rede.os.path, "exists", return_value=existe):
+            completou = rede.completar_certificados(ctx)
+        self.assertEqual(completou, bool(ctx.carregados))
+        return ctx.carregados
+
+    def test_python_sem_certificado_usa_os_do_macos(self):
+        self.assertEqual(self.completar(0), ["/etc/ssl/cert.pem"])
+
+    def test_nao_mexe_em_quem_ja_tem_certificado(self):
+        self.assertEqual(self.completar(120), [])
+
+    def test_so_vale_no_mac_e_com_o_arquivo_presente(self):
+        self.assertEqual(self.completar(0, plataforma="linux"), [])
+        self.assertEqual(self.completar(0, existe=False), [])
+
+
 class TestRede(unittest.TestCase):
     def setUp(self):
         rede._ruins.clear()
