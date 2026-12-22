@@ -14,6 +14,8 @@ const LARGURA = 384, ALTURA = 812;
 // o instalar.py escreve CARTEIRADA_CONFIG = {python, controle} no topo do app
 var CONFIG = typeof CARTEIRADA_CONFIG !== "undefined" ? CARTEIRADA_CONFIG : {};
 var VIVOS = {};
+// o retorno de evaluateJavaScript tem de ser uma função: com null o macOS 27 derruba o app quando a página responde
+const SEM_RETORNO = function () {};
 var LOG = $("~/Library/Logs/CarteiradaWidget.log").stringByExpandingTildeInPath.js;
 function registrar(msg) {   // erro dentro do app não aparece em lugar nenhum: vai para este arquivo
   try {
@@ -126,7 +128,7 @@ function run() {
       web.loadRequest($.NSURLRequest.requestWithURL($.NSURL.URLWithString(WIDGET + "/")));
       carregado = true;
     } else {
-      web.evaluateJavaScriptCompletionHandler("window.aoAbrir && aoAbrir()", null);   // entrada animada a cada abertura
+      web.evaluateJavaScriptCompletionHandler("window.aoAbrir && aoAbrir()", SEM_RETORNO);   // entrada animada a cada abertura
     }
     if (comFoco) app.activateIgnoringOtherApps(true);   // aberto pelo mouse não rouba o foco do app em uso
     pop.showRelativeToRectOfViewPreferredEdge(botao.bounds, botao, $.NSRectEdgeMinY);
@@ -270,7 +272,7 @@ function run() {
   function pintarApagado() {
     if (!mesa || expandido) return;
     mesa.appearance = apagado ? aparencia("escuro") : aparencia(opcoes.tema);
-    mesaWeb.evaluateJavaScriptCompletionHandler("window.desbotar && desbotar(" + apagado + ")", null);
+    mesaWeb.evaluateJavaScriptCompletionHandler("window.desbotar && desbotar(" + apagado + ")", SEM_RETORNO);
   }
   function conferirFoco() {
     const foco = mesaEmFoco();
@@ -294,7 +296,7 @@ function run() {
       mesa.level = NIVEL_MESA + 3;
       mesaVidro.layer.cornerRadius = CRESCIDO[2];
       mesa.appearance = aparencia(opcoes.tema);   // crescido, acende
-      mesaWeb.evaluateJavaScriptCompletionHandler("window.desbotar && desbotar(false); window.mudarTam && mudarTam('g')", null);
+      mesaWeb.evaluateJavaScriptCompletionHandler("window.desbotar && desbotar(false); window.mudarTam && mudarTam('g')", SEM_RETORNO);
       animarJanela($.NSMakeRect(x, y, W, H), 0.42, GAVETA);
     } else {
       expandido = false;
@@ -347,10 +349,10 @@ function run() {
     else if (mesa) {
       mesa.appearance = aparencia(c.tema);
       if (antes.tema !== c.tema || antes.valores !== c.valores)
-        mesaWeb.evaluateJavaScriptCompletionHandler("lerConfig().then(() => ultimo && pintar(ultimo))", null);
+        mesaWeb.evaluateJavaScriptCompletionHandler("lerConfig().then(() => ultimo && pintar(ultimo))", SEM_RETORNO);
     }
     if (carregado && (antes.tema !== c.tema || antes.valores !== c.valores))
-      web.evaluateJavaScriptCompletionHandler("lerConfig().then(() => ultimo && pintar(ultimo))", null);
+      web.evaluateJavaScriptCompletionHandler("lerConfig().then(() => ultimo && pintar(ultimo))", SEM_RETORNO);
   }
 
   // ---------------------------------------------------------------- texto da barra: variação do dia (colorida) ou a renda do mês
@@ -424,7 +426,7 @@ function run() {
       }) },
       "opcoes:": { types: ["void", ["id"]], implementation: seguro(function () {
         if (!pop.shown) abrirPainel(true);
-        web.evaluateJavaScriptCompletionHandler("setTimeout(() => document.querySelector('[data-acao=opcoes]').click(), 350)", null);
+        web.evaluateJavaScriptCompletionHandler("setTimeout(() => document.querySelector('[data-acao=opcoes]').click(), 350)", SEM_RETORNO);
       }) },
       // arrastar o widget da mesa: segue o mouse enquanto o botão estiver apertado, depois guarda o lugar
       "arrasto:": { types: ["void", ["id"]], implementation: seguro(function (t) {
@@ -458,7 +460,7 @@ function run() {
         if (!mesa || expandido) return;   // o mouse voltou no meio: fica crescido
         mesaVidro.layer.cornerRadius = TAMANHOS[mesaTam][2];
         mesa.level = NIVEL_MESA;
-        mesaWeb.evaluateJavaScriptCompletionHandler("window.mudarTam && mudarTam('" + PAGINA[mesaTam] + "')", null);
+        mesaWeb.evaluateJavaScriptCompletionHandler("window.mudarTam && mudarTam('" + PAGINA[mesaTam] + "')", SEM_RETORNO);
         pintarApagado();
       }) },
       "conferirMesa:": { types: ["void", ["id"]], implementation: seguro(function () { conferirMesa(); }) },
