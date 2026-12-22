@@ -859,6 +859,10 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
         _garantir_coluna(conn, "movimentacoes", "custos", "REAL DEFAULT 0")   # custos da nota: corretagem, emolumentos, liquidação
         # compra ou venda de ação que veio do exercício de uma opção: o código da opção (o prêmio entra no custo ou na venda)
         _garantir_coluna(conn, "movimentacoes", "opcao", "TEXT DEFAULT ''")
+        # renda fixa importada pela posição (caixinha do Nubank): o saldo que o extrato mostrou e em que dia
+        _garantir_coluna(conn, "ativos", "saldo_informado", "REAL")
+        _garantir_coluna(conn, "ativos", "saldo_data", "TEXT DEFAULT ''")
+        _garantir_coluna(conn, "ativos", "saldo_ate_mov", "INTEGER DEFAULT 0")   # último lançamento que o saldo já inclui
         conn.execute(SQL_OPCOES_NEGOCIOS)
         # proventos como caíram na conta, pelo extrato de Movimentação da B3: a referência da declaração
         conn.execute("""CREATE TABLE IF NOT EXISTS proventos_extrato (

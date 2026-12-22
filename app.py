@@ -1040,6 +1040,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/movimentacoes/b3":
             from extrato_b3 import importar_extrato_b3_base64
             return self._send_json(importar_extrato_b3_base64(str(body.get("arquivo") or "")))
+        if p == "/api/movimentacoes/nubank":
+            from extrato_nubank import importar_extrato_nubank_base64
+            return self._send_json(importar_extrato_nubank_base64(str(body.get("arquivo") or ""), confirmar=bool(body.get("confirmar")),
+                                                                  aplicados=body.get("aplicados") or {}))
         if p == "/api/movimentacoes/csv":
             return self._send_json(importar_movimentacoes_csv(str(body.get("csv") or "")))
         if p == "/api/dividendos/proventos":

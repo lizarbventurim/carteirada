@@ -45,6 +45,16 @@ def _tranches_rf(ativo: dict, aplicado: float, db_path=None) -> list[tuple[str, 
     return [(str(ativo.get("data_aplicacao") or ""), inicial)] + extra if inicial > 0.005 else extra or [(str(ativo.get("data_aplicacao") or ""), aplicado)]
 
 
+def _depois_do_saldo(ativo: dict, db_path=None) -> list[tuple[str, float]]:
+    """Aplicações (+) e resgates (-) que o saldo lido do extrato ainda não traz: lançados depois da importação, com data
+    do dia do extrato em diante."""
+    with conectar(db_path) as c:
+        movs = c.execute("SELECT data, tipo, COALESCE(NULLIF(valor_total, 0), quantidade * preco_unitario) AS v FROM movimentacoes "
+                         "WHERE UPPER(ticker) = ? AND tipo IN ('aporte', 'resgate') AND id > ? AND data >= ? ORDER BY data, id",
+                         (str(ativo["ticker"]).upper(), int(ativo.get("saldo_ate_mov") or 0), ativo["saldo_data"])).fetchall()
+    return [(m["data"], float(m["v"] or 0) * (1 if m["tipo"] == "aporte" else -1)) for m in movs]
+
+
 def carregar_macro_dict(db_path: str | None = None) -> dict:
     with conectar(db_path) as conn:
         rows = conn.execute("SELECT * FROM macro").fetchall()
@@ -97,10 +107,15 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                 db_path=db_path,
             )
             tranches = _tranches_rf(d, investido, db_path)
-            if len(tranches) > 1:
+            na_curva = tranches
+            if d.get("saldo_data"):
+                # saldo lido de um extrato: rende dali em diante, mais o que foi aplicado ou resgatado depois; o
+                # valor aplicado continua sendo o custo (é a diferença entre os dois que aparece como rendimento)
+                na_curva = [(d["saldo_data"], float(d["saldo_informado"] or 0))] + _depois_do_saldo(d, db_path)
+            if len(na_curva) > 1 or d.get("saldo_data"):
                 # cada aporte rende na curva desde o dia em que entrou; resgate tira o que aquele dinheiro valeria hoje
                 curva = 0.0
-                for dia, v in tranches:
+                for dia, v in na_curva:
                     curva += (1 if v > 0 else -1) * avaliar_renda_fixa(
                         capital_investido=abs(v), indexador=d.get("indexador") or "PRE", taxa_anual=float(d.get("taxa_anual") or 0),
                         selic_aa=selic, ipca_12m=ipca, data_aplicacao=dia, db_path=db_path)["valor_curva"]

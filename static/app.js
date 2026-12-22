@@ -1932,6 +1932,39 @@ document.getElementById("mov-b3-arquivo")?.addEventListener("change", async (e) 
   await carregarCalendarioDiv();
 });
 
+// Extrato de Custódia do Nubank: primeiro a prévia, e só grava quando a pessoa confirma
+document.getElementById("mov-nubank-arquivo")?.addEventListener("change", async (e) => {
+  const f = e.target.files?.[0];
+  const out = document.getElementById("mov-b3-resultado");
+  if (!f) return;
+  out.innerHTML = '<p class="muted">Lendo o extrato…</p>';
+  const b64 = await new Promise((ok, erro) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = erro; r.readAsDataURL(f); });
+  e.target.value = "";
+  const enviar = async (extra) => (await fetch("/api/movimentacoes/nubank", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ arquivo: b64, ...extra }) })).json();
+  const reais = (v) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const mostrar = (d) => {
+    if (!d.ok) { out.innerHTML = `<p class="neg">${esc(d.erro || "Não consegui ler o arquivo.")}</p>`; return; }
+    const novas = d.caixinhas.filter((c) => c.situacao !== "extrato antigo");
+    const antigas = d.caixinhas.filter((c) => c.situacao === "extrato antigo");
+    const situacaoBolsa = { confere: "confere com a B3", diferente: "diferente do que veio da B3", "fora do livro": "ainda não está no livro: importe o extrato da B3" };
+    out.innerHTML = `<p class="${d.gravado ? "pos" : "muted"}">${d.gravado ? "Importado" : "Prévia (nada foi gravado)"}: posição de ${d.data.split("-").reverse().join("/")}.</p>
+      <ul class="b3-lista">${novas.map((c) => `<li><b>Caixinha ${esc(c.nome)}</b> (${esc(c.tipo)}, ${c.situacao === "nova" ? "nova" : "já existe"}): saldo R$ ${reais(c.saldo)}
+        ${d.gravado ? `· aplicado R$ ${reais(c.aplicado)}` : `· quanto você aplicou <input class="nu-aplicado" data-ticker="${esc(c.ticker)}" inputmode="decimal" value="${reais(c.aplicado)}" aria-label="Quanto você aplicou na caixinha ${esc(c.nome)}">`}</li>`).join("")}
+      ${antigas.map((c) => `<li><b>Caixinha ${esc(c.nome)}</b>: o app já tem um extrato mais novo; este não muda nada.</li>`).join("")}
+      ${d.bolsa.map((b) => `<li class="muted">${esc(b.ticker)}: ${b.quantidade.toLocaleString("pt-BR")} no Nubank, ${situacaoBolsa[b.situacao]}</li>`).join("")}</ul>
+      ${d.sumidas.length ? `<p class="neg">Não está neste extrato: ${d.sumidas.map(esc).join(", ")}. Se você resgatou tudo, apague na carteira.</p>` : ""}
+      ${d.nao_importado.length ? `<p class="muted">Ficou de fora: ${d.nao_importado.map(esc).join(", ")}.</p>` : ""}
+      ${d.gravado || !novas.length ? "" : `<p class="muted">Sem saber quanto você aplicou, o rendimento começa a contar deste extrato. Se colocou dinheiro novo desde o último, some ao valor aplicado.</p>
+        <p><button class="pill-btn pill-orange" type="button" id="nu-confirmar">Importar caixinhas</button></p>`}`;
+    document.getElementById("nu-confirmar")?.addEventListener("click", async () => {
+      const aplicados = Object.fromEntries([...out.querySelectorAll(".nu-aplicado")].map((i) => [i.dataset.ticker, i.value]));
+      mostrar(await enviar({ confirmar: true, aplicados }));
+      await carregarMovimentacoesUI();
+    });
+  };
+  mostrar(await enviar({}));
+});
+
 document.getElementById("form-radar-filtros")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);

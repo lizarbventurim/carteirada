@@ -741,9 +741,13 @@
               <label class="pill-btn b3-arquivo">Importar extrato da B3
                 <input type="file" id="mov-b3-arquivo" accept=".xlsx,.csv" hidden />
               </label>
+              <label class="pill-btn b3-arquivo">Importar Nubank (PDF)
+                <input type="file" id="mov-nubank-arquivo" accept=".pdf" hidden />
+              </label>
             </div>
           </div>
           <p class="muted b3-dica">Extrato da B3: Área do Investidor → Extratos → <b>Negociação</b> (compras e vendas) e <b>Movimentação</b> (desdobramentos, grupamentos, bonificações) → baixar em Excel. Pode importar os dois e repetir: nada duplica.</p>
+          <p class="muted b3-dica">Nubank: app → Investimentos → <b>Extrato de Custódia</b> (PDF). Entram as caixinhas; ações e FIIs já vêm do extrato da B3 e só são conferidos.</p>
           <div id="mov-b3-resultado"></div>
           <form id="form-mov-nova" class="add-form" data-recolher="Lançar compra ou venda" data-ajuda="Compra e venda mudam a posição da carteira e recalculam o preço médio.">
             <label class="fld"><span>Código do ativo</span><input name="ticker" placeholder="PETR4" required autocomplete="off" autocapitalize="characters" /></label>
