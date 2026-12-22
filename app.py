@@ -152,7 +152,7 @@ PORT = int(os.environ.get("PORT", "8765"))
 LEGAIS = {"termos": {"titulo": "Termos de uso", "arquivo": "TERMOS.md"},
           "privacidade": {"titulo": "Política de privacidade", "arquivo": "PRIVACIDADE.md"}}
 # Rede local (opcional): CARTEIRADA_REDE=<IP desta máquina na rede> deixa outros aparelhos da mesma rede abrirem o app.
-# Sem a variável nada muda: só este computador acessa. O app não tem senha: com a rede aberta, quem estiver nela vê e altera tudo.
+# Sem a variável nada muda: só este computador acessa. De fora, só entra quem souber a senha (src/acesso_rede.py).
 REDE_IP = os.environ.get("CARTEIRADA_REDE", "").strip()
 HOSTS_ACEITOS = {"localhost", "127.0.0.1"} | ({REDE_IP} if REDE_IP else set())
 
@@ -190,10 +190,55 @@ class Handler(BaseHTTPRequestHandler):
             return False
         host = self.headers.get("Host", "").lower()
         origin = self.headers.get("Origin")
-        if host.split(":")[0] not in HOSTS_ACEITOS or (origin and origin != "http://"+host):
+        if host.split(":")[0] not in HOSTS_ACEITOS | {__import__("acesso_rede").ip_aberto() or "127.0.0.1"} or (origin and origin != "http://"+host):
             self.send_error(403)
             return False
-        return True
+        return self._porteiro()
+
+    def _porteiro(self) -> bool:
+        """Quem chega de outro aparelho só passa com a sessão aberta pela senha."""
+        import acesso_rede
+        ip = self.client_address[0]
+        if acesso_rede.eh_local(ip):
+            return True
+        if not acesso_rede.tem_senha():
+            return self._porta(403, "Este Carteirada ainda não tem senha. Crie uma no computador, em Ajustes.", False)
+        caminho = self.path.split("?")[0]
+        if self.command == "POST" and caminho == "/entrar":
+            if acesso_rede.travado(ip):
+                return self._porta(429, "Muitas tentativas. Espere cinco minutos.", False)
+            tamanho = min(int(self.headers.get("Content-Length") or 0), 4096)
+            senha = (parse_qs(self.rfile.read(tamanho).decode("utf-8", "replace")).get("senha") or [""])[0]
+            chave = acesso_rede.entrar(ip, senha)
+            if not chave:
+                return self._porta(401, "Senha errada.")
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.send_header("Set-Cookie", f"carteirada={chave}; Path=/; HttpOnly; SameSite=Strict; Max-Age={acesso_rede.VALE_S}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
+        if acesso_rede.sessao_valida(self.headers.get("Cookie")):
+            return True
+        return self._porta(401, "Digite a senha para abrir a sua carteira.")
+
+    def _celular(self) -> dict:
+        import acesso_rede
+        ip = REDE_IP or acesso_rede.ip_aberto()
+        return {"ligado": bool(ip), "tem_senha": acesso_rede.tem_senha(), "local": acesso_rede.eh_local(self.client_address[0]),
+                "fixo": bool(REDE_IP), "endereco": f"http://{ip}:{self.server.server_address[1]}" if ip else "",
+                "qr": __import__("qr").svg(f"http://{ip}:{self.server.server_address[1]}") if ip else ""}
+
+    def _porta(self, codigo: int, recado: str, com_formulario: bool = True) -> bool:
+        import acesso_rede
+        corpo = acesso_rede.pagina(recado, com_formulario)
+        self.send_response(codigo)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(corpo)
+        return False
 
     def log_message(self, fmt, *args):
         return
@@ -382,6 +427,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(STATIC_DIR, "terminal_chart.js"), "application/javascript; charset=utf-8")
         if p == "/fluido.js":
             return self._send_file(os.path.join(STATIC_DIR, "fluido.js"), "application/javascript; charset=utf-8")
+        if p == "/celular.js":
+            return self._send_file(os.path.join(STATIC_DIR, "celular.js"), "application/javascript; charset=utf-8")
+        if p == "/planejamento.js":
+            return self._send_file(os.path.join(STATIC_DIR, "planejamento.js"), "application/javascript; charset=utf-8")
         if p == "/panteao.js":
             return self._send_file(os.path.join(STATIC_DIR, "panteao.js"), "application/javascript; charset=utf-8")
         if re.fullmatch(r"/panteao/[a-z0-9_]+\.jpg", p):
@@ -539,6 +588,24 @@ class Handler(BaseHTTPRequestHandler):
             tk = (qs.get("ticker") or [""])[0]
             from dividendos import corretoras_usadas
             return self._send_json({"ok": True, "movimentacoes": listar_movimentacoes(tk), "corretoras": corretoras_usadas()})
+        if p == "/api/celular":
+            return self._send_json(self._celular())
+        if p == "/api/planejamento":
+            import planejamento
+            return self._send_json(planejamento.painel())
+        if p == "/api/dividendos/agenda.ics":
+            from agenda import gerar_ics
+            dados = gerar_ics().encode("utf-8")
+            if not dados:
+                return self._send_json({"ok": False, "erro": "Ainda não há data com, pagamento nem DARF pela frente na sua carteira."}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/calendar; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="carteirada.ics"')
+            self.send_header("Content-Length", str(len(dados)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(dados)
+            return
         if p == "/api/dividendos/calendario":
             return self._send_json({
                 "ok": True,
@@ -783,6 +850,19 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         p = parsed.path
         body = self._read_json()
+        if p == "/api/celular":
+            import acesso_rede
+            if not acesso_rede.eh_local(self.client_address[0]):
+                return self._send_json({"ok": False, "erro": "Só dá para mudar isto no computador."}, 403)
+            senha = str(body.get("senha") or "")
+            res = acesso_rede.definir_senha(senha) if senha else {"ok": True}
+            if res["ok"]:
+                res = acesso_rede.ligar(_abrir_na_rede(self.server.server_address[1])) if body.get("ligar") else acesso_rede.desligar()
+            return self._send_json({**res, **self._celular()}, 200 if res["ok"] else 400)
+        if p == "/api/objetivos":
+            import planejamento
+            res = planejamento.salvar_objetivo(body)
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/notificacoes/fila/processar" and ROTINAS.modo_offline:
             return self._send_json({"ok":False,"erro":"O envio está pausado no modo offline."})
         if p.startswith("/api/notificacoes/") and body.get("config") and body.get("canal","smtp")=="smtp":
@@ -1405,6 +1485,12 @@ class Handler(BaseHTTPRequestHandler):
             vivo.invalidar()
         parsed = urlparse(self.path)
         p = parsed.path
+        if p.startswith("/api/objetivos/"):
+            oid = p.split("/")[-1]
+            if oid.isdigit():
+                import planejamento
+                res = planejamento.excluir_objetivo(oid)
+                return self._send_json(res, 200 if res.get("ok") else 404)
         if p.startswith("/api/ativos/"):
             aid = p.split("/")[-1]
             if aid.isdigit():
@@ -1501,9 +1587,15 @@ def _rota_bolsa(p: str, qs: dict) -> tuple:
         return {"ok": False, "erro": "Parâmetro numérico inválido."}, 400
 
 
+def _abrir_na_rede(porta: int):
+    return lambda ip: Servidor((ip, porta), Handler)
+
+
 def main():
     init_db()
     srv = Servidor(("0.0.0.0" if REDE_IP else "127.0.0.1", PORT), Handler)
+    if not REDE_IP:
+        __import__("acesso_rede").religar(_abrir_na_rede(srv.server_address[1]))
     if os.environ.get("CARTEIRADA_SKIP_AUTO") != "1":
         ROTINAS.iniciar()
 
@@ -1543,7 +1635,7 @@ def main():
     __import__("signal").signal(__import__("signal").SIGTERM, _ao_encerrar)
     print(f"Carteirada V3.3 rodando em http://127.0.0.1:{PORT}")
     if REDE_IP:
-        print(f"Aberto para a rede local em http://{REDE_IP}:{PORT} (sem senha: feche quando terminar)")
+        print(f"Aberto para a rede local em http://{REDE_IP}:{PORT} (com senha, sem criptografia: use só em rede de confiança)")
     print("Pressione Ctrl+C para encerrar.")
     try:
         srv.serve_forever()

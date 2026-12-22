@@ -3900,3 +3900,17 @@ body.bv-sinc .bv .bv-palco, body.bv-sinc .bv .bv-fundo { display: none; }
 @keyframes wgEntra { from { opacity: 0; transform: translateY(-6px); } }
 @media (max-width: 980px) { .wg-topo { grid-template-columns: 1fr; justify-items: center; padding: 28px 20px; } .wg-cartoes { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .wg-previa, .wg-novo { animation: none; } }
+
+/* Planejamento */
+#pl-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+#tab-planejamento .card, #pl-aviso { margin-bottom: 18px; }
+#pl-ativos { display: flex; flex-wrap: wrap; gap: 6px 16px; border: 0; padding: 0; width: 100%; }
+#pl-ativos label { display: inline-flex; align-items: center; gap: 6px; }
+.pl-barra { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; margin: 6px 0; }
+.pl-barra i { display: block; height: 100%; background: currentColor; }
+.pl-meta { padding: 12px 0; border-bottom: 1px solid var(--line); }
+
+/* Abrir no celular */
+#cel-card { margin-top: 18px; }
+#cel-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+#cel-form [hidden] { display: none; }

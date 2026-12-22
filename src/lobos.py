@@ -269,7 +269,10 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                 total_investido,
                 {"qtd_ativos": len(itens), "hhi_emissor": hhi_emissor,
                  # posição por papel: permite medir a rentabilidade dia a dia sem confundir aporte com ganho
-                 "posicoes": {i["ticker"]: [i.get("quantidade"), round(i.get("valor_atual") or 0.0, 2)] for i in itens}},
+                 "posicoes": {i["ticker"]: [i.get("quantidade"), round(i.get("valor_atual") or 0.0, 2)] for i in itens},
+                 # renda fixa: [valor, aplicado], para saber quanto rendeu no mês sem contar aplicação nova
+                 "rf": {i["ticker"]: [round(i.get("valor_atual") or 0.0, 2), round(i.get("investido") or 0.0, 2)]
+                        for i in itens if i.get("classe") == "renda_fixa"}},
                 db_path=db_path,
             )
         except Exception:

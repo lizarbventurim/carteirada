@@ -21,7 +21,7 @@ const esc = (s) =>
 /* Navegação em 6 áreas; cada área tem abas internas (nenhuma tela foi removida). */
 const AREAS = [
   { id: "inicio", nome: "Início", abas: [["overview", "Resumo"], ["agora", "Impacto agora"], ["noticias", "Notícias"]] },
-  { id: "carteira", nome: "Carteira", abas: [["carteira", "Posições"], ["lancamentos", "Compras e vendas"], ["dividendos", "Proventos"], ["imposto", "Imposto"], ["metas", "Metas"]] },
+  { id: "carteira", nome: "Carteira", abas: [["carteira", "Posições"], ["lancamentos", "Compras e vendas"], ["dividendos", "Proventos"], ["imposto", "Imposto"], ["metas", "Metas"], ["planejamento", "Planejamento"]] },
   { id: "oportunidades", nome: "Oportunidades", abas: [["descobertas", "Descobertas do dia"], ["radar-div", "Radar de dividendos"]] },
   { id: "mercado", nome: "Mercado", abas: [["mercado", "Explorar B3"], ["pagadoras", "Pagadoras da bolsa"], ["lobos", "Lente dos lobos"], ["crises", "Crises e PDFs"]] },
   { id: "trader", nome: "Trader", abas: [["pregao", "Pregão ao vivo"], ["terminal", "Gráfico"], ["opcoes", "Opções"], ["simulacao", "Backtest e replay"]] },
@@ -1719,6 +1719,20 @@ window.excluirRegraAlertaUI = async (id) => {
 
 document.getElementById("btn-estrategias-reload")?.addEventListener("click", carregarEstrategias);
 document.getElementById("btn-div-reload")?.addEventListener("click", carregarDividendos);
+document.getElementById("btn-agenda")?.addEventListener("click", async () => {
+  const msg = document.getElementById("provento-msg");
+  const r = await fetch("/api/dividendos/agenda.ics");
+  if (!r.ok) {
+    msg.textContent = (await r.json().catch(() => ({}))).erro || "Não foi possível gerar o arquivo.";
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await r.blob());
+  link.download = "carteirada.ics";
+  link.click();
+  URL.revokeObjectURL(link.href);
+  msg.textContent = "Arquivo carteirada.ics baixado. Abra-o para importar na sua agenda.";
+});
 document.getElementById("btn-term-load")?.addEventListener("click", carregarTerminal);
 
 document.getElementById("form-estrategia-exec")?.addEventListener("submit", async (e) => {

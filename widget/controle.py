@@ -334,11 +334,24 @@ def posicao(ticker: str) -> dict:
 REPETIDOS_NO_WIDGET = {"pagamento_proximo", "data_com_proxima", "data_com"}
 
 
+def _planejamento(p: dict) -> dict:
+    """O que o painel mostra do Planejamento: o objetivo principal e o que vence em breve (nada disso, nada aparece)."""
+    objetivos = p.get("objetivos") or []
+    abertos = sorted((o for o in objetivos if o.get("falta")), key=lambda o: o.get("prazo") or "9999")
+    o = (abertos or objetivos or [None])[0]
+    perto = [v for v in (p.get("vencimentos") or {}).get("com_data") or [] if v.get("situacao") != "longe"]
+    mes = next((m for m in p.get("fechamentos") or [] if m.get("parcial")), None)
+    return {"mes": mes and {k: mes.get(k) for k in ("mes", "desde", "aportes", "valorizacao", "proventos")},
+            "renda_fixa": p.get("renda_fixa"),
+            "objetivo": o and {k: o.get(k) for k in ("nome", "atual", "meta", "pct", "falta", "por_mes", "prazo")},
+            "vencimento": {**{k: perto[0].get(k) for k in ("nome", "valor", "vencimento", "dias")}, "mais": len(perto) - 1} if perto else None}
+
+
 def montar_resumo() -> dict:
     hoje = date.today()
     rotas = {"estado": "/api/estado", "renda": "/api/bolsa/renda-carteira", "calendario": "/api/dividendos/calendario",
              "alertas": "/api/alertas", "imposto": "/api/imposto/apuracao", "bolsa": "/api/bolsa/sync",
-             "historico": "/api/historico?periodo=3m"}
+             "historico": "/api/historico?periodo=3m", "planejamento": "/api/planejamento", "celular": "/api/celular"}
     with ThreadPoolExecutor(len(rotas)) as ex:
         futuros = {k: ex.submit(_get, r, 30) for k, r in rotas.items()}
         res, falhas = {}, []
@@ -454,6 +467,9 @@ def montar_resumo() -> dict:
             darfs.append({"mes": m.get("mes"), "valor": d.get("valor"), "vencimento": d.get("vencimento"),
                           "dias": ((_data(d.get("vencimento")) or hoje) - hoje).days})
     out["darf"] = darfs[0] if darfs else None
+    out.update(_planejamento(res.get("planejamento") or {}))
+    cel = res.get("celular") or {}
+    out["celular"] = {"endereco": cel["endereco"], "qr": cel.get("qr")} if cel.get("ligado") else None
     return out
 
 
@@ -548,7 +564,7 @@ def titulo() -> dict:
 
 
 # ------------------------------------------------------------------ servidor do widget
-ABAS = {"overview", "carteira", "lancamentos", "dividendos", "radar-div", "imposto", "alertas", "metas", "pregao", "mercado", "ativo"}
+ABAS = {"overview", "carteira", "lancamentos", "dividendos", "radar-div", "imposto", "alertas", "metas", "pregao", "mercado", "ativo", "planejamento", "config"}
 
 
 CORES_LOGO = ["#3f73e0", "#13995a", "#d6402f", "#a855f7", "#f59e0b", "#0f766e", "#be185d", "#475569"]

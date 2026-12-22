@@ -193,6 +193,7 @@
             <button id="btn-limpar-exemplos" class="pill-btn pill-dark">Começar do zero</button>
           </div>
         </div>
+        <div id="pl-aviso" class="card hidden" role="status" data-testid="pl-aviso"></div>
         <div id="cart-avancada" class="cart-avancada"></div>
         <div class="cart-estoque" id="cart-graficos">
           <div class="card ca-aloc" id="card-alocacao">
@@ -286,6 +287,28 @@
       <!-- ========================================================= -->
       <!-- ABA 3: RADAR INTELIGENTE & MEMÓRIA DE MERCADO B3 (V3.2)   -->
       <!-- ========================================================= -->
+      <section id="tab-planejamento" class="view" data-testid="tab-planejamento">
+        <div class="card" data-testid="pl-fechamento"><div class="card-head-row"><div><h3>Fechamento do mês</h3>
+          <p class="muted">Quanto o patrimônio mudou: o que foi dinheiro novo e o que foi valorização. Os proventos recebidos aparecem à parte.</p></div></div>
+          <div id="pl-fech"></div></div>
+        <div class="card" data-testid="pl-vencimentos"><div class="card-head-row"><div><h3>Vencimentos da renda fixa</h3>
+          <p class="muted">O que vence primeiro vem em cima. Aviso a partir de 60 dias antes.</p></div></div>
+          <div id="pl-venc"></div></div>
+        <div class="card" data-testid="pl-objetivos"><div class="card-head-row"><div><h3>Objetivos</h3>
+          <p class="muted">Separe o que você já tem por finalidade. Cada ativo conta em um objetivo só.</p></div></div>
+          <div id="pl-obj"></div>
+          <form id="pl-form" class="add-form sem-polir sem-ficha" data-testid="pl-form">
+            <input type="hidden" name="id" />
+            <input name="nome" data-testid="pl-nome" placeholder="Nome (ex.: Reserva)" aria-label="Nome do objetivo" maxlength="80" required />
+            <input name="meta" data-testid="pl-meta" placeholder="Meta em R$" aria-label="Meta em reais" inputmode="decimal" required />
+            <input name="prazo" data-testid="pl-prazo" type="date" aria-label="Prazo (opcional)" />
+            <fieldset id="pl-ativos" data-testid="pl-ativos"></fieldset>
+            <button type="submit" class="pill-btn pill-orange" data-testid="pl-salvar">Salvar objetivo</button>
+            <button type="reset" class="pill-btn" data-testid="pl-cancelar">Limpar</button>
+            <p id="pl-erro" class="neg" role="alert"></p>
+          </form></div>
+      </section>
+
       <section id="tab-mercado" class="view">
         <div id="mercado-vitrine" class="mv"></div>
         <div class="card" id="mercado-tabela">
@@ -643,6 +666,7 @@
             </div>
             <div class="card-acoes" id="cal-acoes">
               <button class="pill-btn pill-dark" id="btn-div-reload">Atualizar proventos</button>
+              <button class="pill-btn pill-dark" id="btn-agenda" data-testid="btn-agenda" title="Baixa um arquivo .ics com as datas com, os pagamentos e os DARFs a vencer da sua carteira">Adicionar à agenda</button>
             </div>
           </div>
           <div class="cal-cabeca">
@@ -1324,6 +1348,19 @@
       </section>
       <section id="tab-config" class="view">
         <div id="cx-tela" class="cx-tela"></div>
+        <div class="card" id="cel-card" data-testid="cel-card">
+          <div class="card-head-row"><div><h3>Abrir no celular</h3>
+            <p class="muted">Com o celular no mesmo Wi-Fi, a sua carteira abre no navegador dele, protegida por senha.</p></div></div>
+          <p id="cel-estado" data-testid="cel-estado" role="status"></p>
+          <div id="cel-qr" data-testid="cel-qr" style="width:180px;line-height:0;border-radius:10px;overflow:hidden" hidden></div>
+          <form id="cel-form" class="sem-polir sem-ficha">
+            <input id="cel-senha" name="senha" type="password" autocomplete="new-password" minlength="8" aria-label="Senha do celular" data-testid="cel-senha" />
+            <button type="submit" id="cel-chave" class="pill-btn pill-orange" data-testid="cel-chave">Ligar</button>
+            <button type="button" id="cel-trocar" class="link-btn" data-testid="cel-trocar">Trocar a senha</button>
+          </form>
+          <p class="muted">A conexão não é criptografada: use só no Wi-Fi de casa e desligue quando sair.</p>
+          <p id="cel-erro" class="neg" role="alert"></p>
+        </div>
       </section>
       <section id="tab-widget" class="view">
         <div id="wg-tela" class="wg-tela"></div>
@@ -1373,6 +1410,8 @@
   <script src="/opcoes.js"></script>
   <script src="/panteao.js"></script>
   <script src="/imposto.js"></script>
+  <script src="/planejamento.js"></script>
+  <script src="/celular.js"></script>
   <script src="/avisos.js"></script>
   <script src="/conexoes.js"></script>
   <script src="/boasvindas.js"></script>

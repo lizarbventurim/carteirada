@@ -705,6 +705,28 @@ function pintar(r) {
   g += r.darf ? `<div class="b" data-aba="imposto"><div class="cab">${ic("documento")}${r.darf.dias <= 5 ? `<span class="selo atencao">vence ${quando(r.darf.vencimento)}</span>` : ""}</div>
       <div class="grande num">${brl(r.darf.valor)}</div><div class="nome">DARF</div><div class="sub">vence em ${dm(r.darf.vencimento)}</div></div>`
     : `<div class="b calmo" data-aba="imposto"><div class="cab">${ic("ok")}</div><div class="nome">Imposto</div><div class="sub">nenhum DARF a pagar</div></div>`;
+  const vc = r.vencimento, ob = r.objetivo, mf = r.mes, rf = r.renda_fixa;
+  const sinal = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + brl(Math.abs(v));
+  const cor = (v) => (v > 0 ? "var(--alta)" : v < 0 ? "var(--queda)" : "inherit");
+  if (mf) {
+    const linha = (nome, valor, estilo = "") => `<div style="display:flex;justify-content:space-between;margin-top:6px"><span class="sub" style="margin:0">${nome}</span><b class="num" style="${estilo}">${valor}</b></div>`;
+    g += `<div class="b largo" data-aba="planejamento" data-testid="widget-mes"><div class="cab">${ic("grafico")}<span class="selo">desde ${dm(mf.desde)}</span></div>
+      <div class="nome" style="margin-top:6px;padding-top:0">Resumo de ${MES[+mf.mes.slice(5) - 1]}</div>
+      ${linha("Dinheiro novo", sinal(mf.aportes))}${linha("Valorização", sinal(mf.valorizacao), "color:" + cor(mf.valorizacao))}${linha("Proventos", brl(mf.proventos))}</div>`;
+  }
+  if (rf) {
+    g += `<div class="b largo" data-aba="carteira" data-testid="widget-renda-fixa"><div class="cab">${ic("carteira")}<span class="selo">renda fixa</span></div>
+      <div class="grande num">${brl(rf.total)}</div><div class="sub">${rf.mes != null ? `<span style="color:${cor(rf.mes)}">${sinal(rf.mes)}</span> desde ${dm(rf.desde)} · ` : ""}<span style="color:${cor(rf.rendeu)}">${sinal(rf.rendeu)}</span> desde a aplicação (bruto)</div></div>`;
+  }
+  if (vc) {
+    g += `<div class="b largo" data-aba="planejamento" data-testid="widget-vencimento"><div class="cab">${ic("tempo")}<span class="selo atencao">${vc.dias < 0 ? "venceu" : vc.dias === 0 ? "vence hoje" : `em ${vc.dias} ${vc.dias === 1 ? "dia" : "dias"}`}</span></div>
+      <div class="grande num">${brl(vc.valor)}</div><div class="sub">${esc(vc.nome)} · ${vc.dias < 0 ? "venceu" : "vence"} em ${dm(vc.vencimento)}${vc.mais ? ` · e mais ${vc.mais}` : ""}</div></div>`;
+  }
+  if (ob) {
+    g += `<div class="b largo" data-aba="planejamento" data-testid="widget-objetivo"><div class="cab">${ic("meta")}<span class="selo">${nf(ob.pct, 0)}%</span></div>
+      <div class="nome" style="margin-top:6px;padding-top:0">${esc(ob.nome)}</div><div class="sub">${brl(ob.atual)} de ${brl(ob.meta)}${ob.falta ? (ob.por_mes ? ` · ${brl(ob.por_mes)} por mês` : ` · faltam ${brl(ob.falta)}`) : " · meta atingida"}</div>
+      <div class="barras" style="height:6px"><i class="agora" style="flex:none;width:${Math.min(100, ob.pct)}%;height:100%"></i></div></div>`;
+  }
   if (r.alertas && r.alertas.length) {
     const a = r.alertas[0];
     g += `<div class="b largo" data-aba="alertas"><div class="cab">${ic("alertas")}<span class="selo">${r.alertas.length} ${r.alertas.length > 1 ? "novos" : "novo"}</span></div>
@@ -712,6 +734,10 @@ function pintar(r) {
   }
   if (r.memoria_bolsa) {
     g += `<div class="b largo calmo"><div class="cab">${ic("atualizar")}<span class="selo">${r.memoria_bolsa.anos}/${r.memoria_bolsa.total} anos</span></div><div class="nome">Baixando a memória da bolsa</div><div class="barras" style="height:6px"><i class="agora" style="flex:none;width:${Math.round(r.memoria_bolsa.pct || 0)}%;height:100%"></i></div></div>`;
+  }
+  if (r.celular && r.celular.qr) {
+    g += `<div class="b largo" data-aba="config" data-testid="widget-qr" style="align-items:center;text-align:center"><div class="nome" style="padding-top:0">Abrir no celular</div>
+      <div style="width:150px;margin:10px auto;border-radius:10px;overflow:hidden;line-height:0">${r.celular.qr}</div><div class="sub">${esc(r.celular.endereco)} · mesmo Wi-Fi, pede senha</div></div>`;
   }
   $("#grade").innerHTML = r.vazia ? "" : g;   // carteira vazia: data com e DARF de quê?
   $("#vivo").className = "vivo" + (r.ao_vivo ? "" : " parado");

@@ -184,13 +184,9 @@ python3 iniciar.py
 
 ### Abrir pelo celular na mesma rede
 
-```bash
-CARTEIRADA_REDE=192.168.0.10 python3 iniciar.py   # troque pelo IP deste computador na sua rede
-```
+Em **Ajustes › Conexões › Abrir no celular**, crie uma senha (8 caracteres ou mais) e clique em **Ligar**: o app mostra o endereço para abrir no celular. Neste computador ele continua sem pedir senha. Ao abrir o app de novo, a chave só volta ligada se o computador estiver no mesmo endereço de rede.
 
-Depois abra `http://192.168.0.10:8765` no celular.
-
-> ⚠️ **O Carteirada não tem senha.** Com a rede aberta, quem estiver no mesmo Wi-Fi vê e altera tudo. Use só em rede de casa e **nunca exponha o app na internet**.
+> ⚠️ A conexão é `http`, sem criptografia. Use só no Wi-Fi de casa e **nunca exponha o app na internet**.
 
 ## Primeiro acesso
 
