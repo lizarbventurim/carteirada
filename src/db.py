@@ -904,8 +904,9 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
                     exemplos,
                 )
     try:   # ETF ganhou classe própria: o que entrou como Ação ou "Exterior / ETFs" passa para ETFs, uma vez por banco
-        from classes_carteira import reclassificar_etfs
+        from classes_carteira import reclassificar_etfs, reclassificar_fiis
         reclassificar_etfs(db_path)
+        reclassificar_fiis(db_path)
     except Exception:
         pass
 

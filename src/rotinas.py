@@ -378,8 +378,9 @@ class GerenciadorRotinas:
             res_m = sincronizar_memoria_mercado()
             if res_m.get("ok"):
                 try:   # instalação nova: com o catálogo na mão, o ETF que entrou como Ação ganha a classe ETFs
-                    from classes_carteira import reclassificar_etfs
+                    from classes_carteira import reclassificar_etfs, reclassificar_fiis
                     reclassificar_etfs()
+                    reclassificar_fiis()
                 except Exception:
                     pass
             res_h = expandir_historico_mercado_lote(lote=8) if res_m.get("ok") else {}

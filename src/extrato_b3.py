@@ -625,9 +625,8 @@ def montar_carteira_do_livro(db_path: str | None = None) -> dict:
 
     Tira os ativos de exemplo; renda fixa e ativos cadastrados à mão que não estão no livro ficam como estão.
     Ação explícita do usuário (botão), nunca automática: a carteira cadastrada é dele."""
-    from classes_carteira import classe_da_carteira
+    from lancamentos import _classificar
     import imposto
-    from identidade import identificar_ativo
     movs = imposto._movimentos_completos()
     if not movs:
         return {"ok": False, "erro": "Nenhum extrato importado ainda."}
@@ -648,16 +647,7 @@ def montar_carteira_do_livro(db_path: str | None = None) -> dict:
             if existe:
                 conn.execute("UPDATE ativos SET quantidade = ?, preco_medio = ?, exemplo = 0 WHERE id = ?", (p["qtd"], pm, existe[0]))
                 continue
-            m = conn.execute("SELECT nome_comercial, classe, setor FROM mercado_ativos WHERE ticker = ?", (tk,)).fetchone()
-            if m:
-                nome, classe, setor = m[0] or tk, m[1] or "acao_br", m[2] or "Geral"
-            else:
-                try:
-                    ident = identificar_ativo(tk)
-                except Exception:
-                    ident = {}
-                nome, classe, setor = ident.get("companhia") or tk, ident.get("classe") or "acao_br", ident.get("setor_nome") or "Geral"
-            classe = classe_da_carteira(classe)   # a mesma regra do lançamento manual (ETF tem classe própria)
+            nome, classe, setor = _classificar(conn, tk)   # a mesma regra do lançamento manual
             conn.execute("INSERT INTO ativos (ticker, nome, classe, setor, quantidade, preco_medio, exemplo, criado_em) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
                          (tk, nome, classe, setor, p["qtd"], pm, agora))
     try:
