@@ -884,10 +884,47 @@ document.getElementById("btn-atualizar").addEventListener("click", async (e) => 
   }
 });
 
+// Cripto: a moeda sai de uma lista e a compra é informada como a corretora mostra (total pago e quantidade)
+const CORRETORAS_CRIPTO = ["Nubank", "Binance", "Mercado Bitcoin", "Mercado Pago", "Foxbit", "Coinbase", "Bybit", "XP"];
+let MOEDAS_CRIPTO = [];
+const numeroBR = (v) => { const t = String(v || "").trim(); return Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t) || 0; };
+function ajustarFormAdd(f) {
+  const cripto = f.classe.value === "cripto";
+  f.classList.toggle("rf", f.classe.value === "renda_fixa");
+  f.classList.toggle("cripto", cripto);
+  // campo escondido não pode travar o envio nem ir junto
+  f.querySelectorAll(".so-cripto input").forEach((i) => { i.disabled = !cripto; });
+  f.querySelectorAll(".nao-cripto input").forEach((i) => { i.disabled = cripto; });
+  if (cripto) f.ticker.setAttribute("list", "cripto-moedas");
+  else if (f.ticker.getAttribute("list") === "cripto-moedas") f.ticker.setAttribute("list", "b3-ativos-datalist");
+  f.ticker.placeholder = cripto ? "SOL, BTC, Ethereum..." : "PETR4, MXRF11, AAPL, BTC";
+  if (cripto) carregarMoedasCripto(f);
+}
+async function carregarMoedasCripto(f) {
+  const d = new Date(), hoje = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  f.data.max = hoje;
+  if (!f.data.value) f.data.value = hoje;
+  try {
+    const [m, mov] = await Promise.all(["/api/cripto/moedas", "/api/movimentacoes"].map(async (u) => (await fetch(u, { cache: "no-store" })).json()));
+    MOEDAS_CRIPTO = m.moedas || [];
+    document.getElementById("cripto-moedas").innerHTML = MOEDAS_CRIPTO.map((x) => `<option value="${esc(x.codigo)}" label="${esc(x.nome)}">${esc(x.codigo)} — ${esc(x.nome)}</option>`).join("");
+    document.getElementById("add-cripto-corretoras").innerHTML = [...new Set([...CORRETORAS_CRIPTO, ...(mov.corretoras || [])])].map((c) => `<option value="${esc(c)}">`).join("");
+  } catch (_) {}
+  contaCripto(f);
+}
+function contaCripto(f) {
+  const tk = f.ticker.value.trim().toUpperCase(), q = numeroBR(f.quantidade.value), total = numeroBR(f.total.value);
+  const moeda = MOEDAS_CRIPTO.find((x) => x.codigo === tk), partes = [];
+  if (tk && MOEDAS_CRIPTO.length && !moeda) partes.push("Escolha uma moeda da lista.");
+  if (moeda) partes.push(`${moeda.codigo} — ${moeda.nome}, hoje a ${fmtBRL(moeda.preco)}.`);
+  if (q > 0 && total > 0) partes.push(`Pela sua compra, cada ${tk || "unidade"} saiu por ${fmtBRL(total / q)}.`);
+  document.getElementById("add-cripto-conta").textContent = partes.join(" ");
+}
+
 // Cadastro de ativo: uma gaveta só, chamada de qualquer lugar (Início, card "Suas posições")
 function abrirCadastroAtivo() {
   const f = document.getElementById("form-add");
-  f.classList.toggle("rf", f.classe.value === "renda_fixa");
+  ajustarFormAdd(f);
   f._abrirFicha?.();
 }
 window.abrirCadastroAtivo = abrirCadastroAtivo;
@@ -924,18 +961,23 @@ document.addEventListener("click", (ev) => {
   if (ev.target.closest("#div-dashboard-box [data-fd-abrir]")) window.FaltamDatas?.abrir(() => carregarDividendos());
 });
 // os campos de renda fixa só aparecem quando a classe é renda fixa
-document.getElementById("form-add").addEventListener("change", (e) => { const f = e.currentTarget; f.classList.toggle("rf", f.classe.value === "renda_fixa"); });
+document.getElementById("form-add").addEventListener("change", (e) => { if (e.target.name === "classe") ajustarFormAdd(e.currentTarget); });
+document.getElementById("form-add").addEventListener("input", (e) => { if (e.currentTarget.classe.value === "cripto") contaCripto(e.currentTarget); });
+ajustarFormAdd(document.getElementById("form-add"));
 document.getElementById("form-add").addEventListener("submit", async (e) => {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target).entries());
   let resp = {};
-  try { resp = await (await fetch("/api/ativos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json(); } catch (_) {}
+  const cripto = body.classe === "cripto";
+  try { resp = await (await fetch(cripto ? "/api/carteira/cripto" : "/api/ativos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json(); } catch (_) {}
   const tk = String(body.ticker || "").toUpperCase();
   if (resp.ok === false) { window.toast?.(resp.erro || `Não deu para salvar ${tk}. Tente de novo.`, "erro", 9000); return; }   // o que a pessoa digitou fica no formulário
   e.target.reset();
-  e.target.classList.remove("rf");
+  ajustarFormAdd(e.target);
   const num = (v) => Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 6 });
-  if (resp.somou) {   // o papel já estava na carteira: somou na posição em vez de criar outra linha
+  if (cripto) {
+    window.toast?.(`Compra de ${tk} registrada. Agora são ${Number(resp.posicao?.quantidade || 0).toLocaleString("pt-BR", { maximumFractionDigits: 8 })} a preço médio ${fmtBRL(resp.posicao?.preco_medio)}.`, "ok", 9000);
+  } else if (resp.somou) {   // o papel já estava na carteira: somou na posição em vez de criar outra linha
     window.toast?.(`${tk} já estava na carteira: somei na posição. Agora são ${num(resp.quantidade)}, preço médio ${fmtBRL(resp.preco_medio)}.`, "ok", 9000);
     if (resp.sem_data > 0) window.toast?.(`${num(resp.sem_data)} de ${tk} ainda estão sem data. Informe em Proventos, no card "Faltam as datas".`, "info", 12000);
   } else window.toast?.(`${tk} entrou na carteira.`, "ok");
@@ -2282,7 +2324,7 @@ let _radarItensAtuais = [];
 async function conectarAutocompleteGlobalB3() {
   // Vincula todos os campos de ticker ao datalist da memoria de mercado
   document.querySelectorAll('input[name="ticker"], #term-ticker').forEach((inp) => {
-    inp.setAttribute("list", "b3-ativos-datalist");
+    if (!inp.closest("#form-add.cripto")) inp.setAttribute("list", "b3-ativos-datalist");
     inp.setAttribute("autocomplete", "off");
   });
   try {

@@ -40,6 +40,27 @@ def bases_brl() -> set:
     return _PARES["bases"]
 
 
+NOMES = {
+    "BTC": "Bitcoin", "ETH": "Ethereum", "SOL": "Solana", "BNB": "BNB", "XRP": "XRP", "ADA": "Cardano", "DOGE": "Dogecoin",
+    "AVAX": "Avalanche", "DOT": "Polkadot", "LINK": "Chainlink", "LTC": "Litecoin", "BCH": "Bitcoin Cash", "UNI": "Uniswap",
+    "ATOM": "Cosmos", "XLM": "Stellar", "TRX": "TRON", "SHIB": "Shiba Inu", "PEPE": "Pepe", "NEAR": "NEAR Protocol",
+    "APT": "Aptos", "ARB": "Arbitrum", "OP": "Optimism", "SUI": "Sui", "TON": "Toncoin", "POL": "Polygon", "AAVE": "Aave",
+    "ETC": "Ethereum Classic", "FIL": "Filecoin", "INJ": "Injective", "USDT": "Tether (dólar)", "USDC": "USD Coin (dólar)",
+    "PAXG": "PAX Gold (ouro)", "CHZ": "Chiliz", "GALA": "Gala", "SAND": "The Sandbox", "MANA": "Decentraland",
+    "AXS": "Axie Infinity", "GRT": "The Graph", "RENDER": "Render", "WLD": "Worldcoin",
+}
+_MOEDAS_FIAT = {"EUR", "GBP", "AUD", "TRY", "USD"}
+
+
+def moedas() -> list[dict]:
+    """Moedas com preço em real, para a lista de escolha: as conhecidas (com nome) primeiro."""
+    precos = {x["symbol"][:-3]: float(x["price"]) for x in _get("ticker/price") if x["symbol"].endswith("BRL")}
+    ordem = list(NOMES)
+    bases = sorted((b for b in precos if b not in _MOEDAS_FIAT and precos[b] > 0),
+                   key=lambda b: (ordem.index(b) if b in ordem else len(ordem), b))
+    return [{"codigo": b, "nome": NOMES.get(b, b), "preco": precos[b]} for b in bases]
+
+
 def eh_cripto(ticker: str) -> bool:
     t = (ticker or "").upper().strip()
     if not t or any(ch.isdigit() for ch in t):

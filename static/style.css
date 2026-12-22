@@ -2552,6 +2552,7 @@ dialog.gaveta::backdrop { background: rgba(10, 8, 4, .46); animation: gavetaFund
 #tab-carteira > .ficha-btn { display: none; }                 /* o botão que abre o cadastro mora no card "Suas posições" */
 #form-add:not(.rf) .so-rf { display: none; }
 #form-add.rf .nao-rf { display: none; }
+#form-add:not(.cripto) .so-cripto, #form-add.cripto .nao-cripto { display: none; }
 .fld-dica { display: block; margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .fld-dica b { color: var(--amber); font-weight: 600; }
 /* Card "Faltam as datas": aparece em Proventos e em Imposto enquanto houver papel digitado sem data de compra */

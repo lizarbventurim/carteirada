@@ -455,6 +455,29 @@ def lancar(ticker: str, tipo: str, data: str, quantidade: float, preco: float, d
     return out
 
 
+def comprar_cripto(ticker: str, data: str, quantidade, total, corretora: str = "", db_path: str | None = None) -> dict:
+    """Compra de cripto como a corretora mostra: total pago em reais e quantidade recebida. O preço por unidade sai daí."""
+    from cripto_ao_vivo import NOMES, bases_brl
+    from dividendos import _numero
+    tk = (ticker or "").strip().upper()
+    bases = bases_brl()
+    if not tk or (bases and tk not in bases):   # sem internet não há lista: aceita o código digitado
+        return {"ok": False, "erro": "Escolha a moeda na lista (por exemplo SOL)."}
+    try:
+        qtd, pago = _numero(quantidade), _numero(total)
+    except ValueError:
+        return {"ok": False, "erro": "Quantidade e total pago precisam ser números."}
+    if qtd <= 0 or pago <= 0:
+        return {"ok": False, "erro": "Quantidade e total pago precisam ser maiores que zero."}
+    r = lancar(tk, "compra", data, qtd, pago / qtd, db_path=db_path, corretora=(corretora or "").strip())
+    if r.get("ok"):
+        with conectar(db_path) as conn:
+            conn.execute("UPDATE ativos SET classe = 'cripto', setor = 'Cripto', nome = ? WHERE UPPER(ticker) = ? AND classe != 'renda_fixa'",
+                         (NOMES.get(tk, tk), tk))
+        _invalidar()
+    return r
+
+
 def registrar(ticker: str, data: str, tipo: str, quantidade, preco_unitario=0, observacao: str = "", db_path: str | None = None,
               corretora: str = "", custos=0) -> dict:
     """Entrada única do livro pela tela: compra e venda seguem a regra da posição; desdobramento, grupamento e
