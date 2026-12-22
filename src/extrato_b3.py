@@ -30,7 +30,7 @@ import zipfile
 from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
 
-from db import agora_iso, conectar
+from db import agora_iso, conectar, criar_proventos_extrato
 from regras_ir import TICKER_B3
 
 TICKER_RE = re.compile(rf"^{TICKER_B3}[A-Z]?$")
@@ -455,14 +455,14 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
     proventos_gravados = 0
     with conectar(db_path) as conn:
         if r.get("proventos"):
-            conn.execute("""CREATE TABLE IF NOT EXISTS proventos_extrato (
-                                ticker TEXT NOT NULL, data TEXT NOT NULL, tipo TEXT NOT NULL, quantidade REAL DEFAULT 0,
-                                valor_unitario REAL DEFAULT 0, valor REAL NOT NULL, instituicao TEXT DEFAULT '', importado_em TEXT NOT NULL,
-                                PRIMARY KEY (ticker, data, tipo, instituicao, quantidade, valor))""")
+            criar_proventos_extrato(conn)
+        vezes: dict[tuple, int] = {}   # linhas iguais dentro do arquivo são pagamentos diferentes: cada uma com seu número
         for p in r.get("proventos") or []:   # mesma linha de novo (outro arquivo do mesmo período) não duplica
-            cur = conn.execute("INSERT OR IGNORE INTO proventos_extrato (ticker, data, tipo, quantidade, valor_unitario, valor, instituicao, importado_em) "
-                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (p["ticker"], p["data"], p["tipo"], p["quantidade"], p["valor_unitario"],
-                                                                 round(p["valor"], 2), p["instituicao"], agora_iso()))
+            k = (p["ticker"], p["data"], p["tipo"], p["instituicao"], p["quantidade"], round(p["valor"], 2))
+            vezes[k] = vezes.get(k, 0) + 1
+            cur = conn.execute("INSERT OR IGNORE INTO proventos_extrato (ticker, data, tipo, quantidade, valor_unitario, valor, instituicao, importado_em, ocorrencia) "
+                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (p["ticker"], p["data"], p["tipo"], p["quantidade"], p["valor_unitario"],
+                                                                    round(p["valor"], 2), p["instituicao"], agora_iso(), vezes[k]))
             proventos_gravados += cur.rowcount
     with conectar(db_path) as conn:
         existentes: dict[str, list[dict]] = {}

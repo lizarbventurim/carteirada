@@ -865,10 +865,7 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
         _garantir_coluna(conn, "ativos", "saldo_ate_mov", "INTEGER DEFAULT 0")   # último lançamento que o saldo já inclui
         conn.execute(SQL_OPCOES_NEGOCIOS)
         # proventos como caíram na conta, pelo extrato de Movimentação da B3: a referência da declaração
-        conn.execute("""CREATE TABLE IF NOT EXISTS proventos_extrato (
-                            ticker TEXT NOT NULL, data TEXT NOT NULL, tipo TEXT NOT NULL, quantidade REAL DEFAULT 0,
-                            valor_unitario REAL DEFAULT 0, valor REAL NOT NULL, instituicao TEXT DEFAULT '', importado_em TEXT NOT NULL,
-                            PRIMARY KEY (ticker, data, tipo, instituicao, quantidade, valor))""")
+        criar_proventos_extrato(conn)
         # custo por ação que a empresa atribui às ações bonificadas (vem no aviso aos acionistas; a pessoa informa)
         conn.execute("""CREATE TABLE IF NOT EXISTS custo_bonificacao (
                             ticker TEXT NOT NULL, data TEXT NOT NULL, custo_por_acao REAL NOT NULL,
@@ -912,6 +909,25 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
         reclassificar_etfs(db_path)
     except Exception:
         pass
+
+
+def criar_proventos_extrato(conn: sqlite3.Connection) -> None:
+    """Proventos do extrato da B3. `ocorrencia` conta as linhas idênticas de um mesmo arquivo (dois lotes iguais pagam
+    duas linhas iguais, e as duas caíram na conta). Banco antigo, sem a coluna, é refeito guardando o que tinha."""
+    colunas = [r[1] for r in conn.execute("PRAGMA table_info(proventos_extrato)")]
+    if "ocorrencia" in colunas:
+        return
+    if colunas:
+        conn.execute("ALTER TABLE proventos_extrato RENAME TO proventos_extrato_antiga")
+    conn.execute("""CREATE TABLE proventos_extrato (
+                        ticker TEXT NOT NULL, data TEXT NOT NULL, tipo TEXT NOT NULL, quantidade REAL DEFAULT 0,
+                        valor_unitario REAL DEFAULT 0, valor REAL NOT NULL, instituicao TEXT DEFAULT '', importado_em TEXT NOT NULL,
+                        ocorrencia INTEGER NOT NULL DEFAULT 1,
+                        PRIMARY KEY (ticker, data, tipo, instituicao, quantidade, valor, ocorrencia))""")
+    if colunas:
+        campos = "ticker, data, tipo, quantidade, valor_unitario, valor, instituicao, importado_em"
+        conn.execute(f"INSERT INTO proventos_extrato ({campos}) SELECT {campos} FROM proventos_extrato_antiga")
+        conn.execute("DROP TABLE proventos_extrato_antiga")
 
 
 def get_config(chave: str, default: str = "", db_path: str | None = None) -> str:

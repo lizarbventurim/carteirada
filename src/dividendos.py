@@ -573,38 +573,58 @@ def corretoras_usadas(db_path: str | None = None) -> list[str]:
                                            "GROUP BY instituicao ORDER BY n DESC, instituicao")]
 
 
-def aplicar_extrato_nos_proventos(db_path: str | None = None) -> int:
-    """O extrato de Movimentação diz o que caiu na conta: o pagamento da lista de proventos que bate (mesmo papel e tipo,
-    até 7 dias de diferença) fica com o valor, a quantidade e a data do extrato. Roda depois de toda conta que refaz os
-    proventos pela quantidade, para a aba Proventos, o imposto e o card mostrarem o mesmo número."""
+# tipo no extrato da B3 → tipos de evento que aquele crédito pode ser (o extrato chama tudo de FII e Fiagro de "rendimento")
+_RENDIMENTOS = ("rendimento", "rendimento_fii", "rendimento_fiagro")
+_COMPATIVEIS = {"jcp": ("jcp",), "dividendo": ("dividendo",) + _RENDIMENTOS, "rendimento": _RENDIMENTOS + ("dividendo",)}
+
+
+def _casar_extrato(conn: sqlite3.Connection) -> list[dict]:
+    """Créditos do extrato de Movimentação, cada um com o provento da lista que ele paga (mesmo papel e tipo, até 7 dias
+    de diferença) ou None. O mesmo dividendo em duas corretoras vira um crédito só; dois valores por papel diferentes no
+    mesmo dia são dois créditos."""
     import bolsa_ajuste as ba
     try:
-        with conectar(db_path) as conn:
-            grupos = conn.execute("SELECT ticker, data, tipo, SUM(quantidade), MAX(valor_unitario), SUM(valor) FROM proventos_extrato "
-                                  "GROUP BY ticker, data, tipo").fetchall()
-    except Exception:
-        return 0
-    compat = {"jcp": ("jcp",), "dividendo": ("dividendo", "rendimento"), "rendimento": ("rendimento", "dividendo")}
+        grupos = conn.execute("SELECT ticker, data, tipo, SUM(quantidade), MAX(valor_unitario), SUM(valor) FROM proventos_extrato "
+                              "GROUP BY ticker, data, tipo, ROUND(valor_unitario, 8) ORDER BY data, ticker").fetchall()
+    except sqlite3.OperationalError:
+        return []   # banco sem extrato importado
+    eventos: dict[str, list] = {}
+    for r in conn.execute("SELECT id, ticker, tipo_evento, data_pagamento, data_com, valor_por_ativo, aliquota_ir_pct, recorrencia "
+                          "FROM proventos WHERE status != 'CANCELADO' AND data_pagamento IS NOT NULL "
+                          "AND UPPER(COALESCE(moeda, 'BRL')) = 'BRL'"):
+        eventos.setdefault(r["ticker"].upper(), []).append(r)
+    usados: set[int] = set()
+    creditos = []
+    for tk, d, tp, q, vu, v in grupos:
+        q, vu, v = float(q or 0), float(vu or 0), float(v or 0)
+
+        def distancia(x):
+            return (abs((date.fromisoformat(x["data_pagamento"][:10]) - date.fromisoformat(d)).days), abs(float(x["valor_por_ativo"] or 0) - vu))
+        cands = [r for r in eventos.get(tk.upper(), []) if r["id"] not in usados
+                 and (r["tipo_evento"] or "").lower() in _COMPATIVEIS.get(tp, (tp,)) and distancia(r)[0] <= 7]
+        r = min(cands, key=distancia) if cands else None
+        if r:
+            usados.add(r["id"])
+        bruto = max(v, ba.bruto_do_credito(v, q, vu, tp, d, r["data_com"] if r else d))
+        creditos.append({"ticker": tk.upper(), "data": d, "tipo": tp, "quantidade": q, "valor_unitario": vu, "liquido": v,
+                         "bruto": bruto, "provento": r})
+    return creditos
+
+
+def aplicar_extrato_nos_proventos(db_path: str | None = None) -> int:
+    """O extrato de Movimentação diz o que caiu na conta: o pagamento da lista de proventos que bate fica com o valor, a
+    quantidade e a data do extrato. Roda depois de toda conta que refaz os proventos pela quantidade, para a aba
+    Proventos, o imposto e o card mostrarem o mesmo número."""
     feitos = 0
     with conectar(db_path) as conn:
-        usados: set[int] = set()
-        for tk, d, tp, q, vu, v in grupos:
-            q, vu, v = float(q or 0), float(vu or 0), float(v or 0)
-            linhas = conn.execute("SELECT id, tipo_evento, data_pagamento, data_com, aliquota_ir_pct FROM proventos WHERE UPPER(ticker) = ? "
-                                  "AND status != 'CANCELADO' AND data_pagamento IS NOT NULL", (tk.upper(),)).fetchall()
-            cands = [r for r in linhas if r["id"] not in usados and (r["tipo_evento"] or "").lower() in compat.get(tp, (tp,))
-                     and abs((date.fromisoformat(r["data_pagamento"][:10]) - date.fromisoformat(d)).days) <= 7]
-            if not cands:
+        for c in _casar_extrato(conn):
+            if not c["provento"]:
                 continue
-            r = min(cands, key=lambda x: abs((date.fromisoformat(x["data_pagamento"][:10]) - date.fromisoformat(d)).days))
-            usados.add(r["id"])
-            bruto = ba.bruto_do_credito(v, q, vu, tp, d, r["data_com"])
-            aliq = float(r["aliquota_ir_pct"] or 0) / 100.0
-            liquido = v if bruto - v > 0.005 else bruto * (1 - aliq)
             conn.execute("UPDATE proventos SET valor_bruto = ?, valor_liquido = ?, imposto_retido = ?, quantidade_elegivel = COALESCE(NULLIF(?, 0), quantidade_elegivel), "
                          "valor_por_ativo = COALESCE(NULLIF(?, 0), valor_por_ativo), data_pagamento = ?, status_pagamento = 'PAGAMENTO_CONFIRMADO', "
                          "status = 'PAGO', evidencia_pagamento = 'Extrato de Movimentação da B3', fonte_data_pagamento = 'extrato B3' WHERE id = ?",
-                         (round(bruto, 4), round(liquido, 4), round(bruto - liquido, 4), q, vu, d, r["id"]))
+                         (round(c["bruto"], 4), round(c["liquido"], 4), round(c["bruto"] - c["liquido"], 4), c["quantidade"],
+                          c["valor_unitario"], c["data"], c["provento"]["id"]))
             feitos += 1
     return feitos
 
@@ -816,9 +836,37 @@ def _eventos_reserva_carteira(inicio: dict[str, str]) -> tuple[list[dict], set[s
                 # sem prazo típico para estimar, vale a data ex (é como o card da carteira e o Imposto contam)
                 out.append({"ticker": tk, "tipo": e["tipo"], "data_ex": d_ex, "data_pagamento": _iso_int(e.get("data_pagamento")) or d_ex,
                             "valor": float(e["valor"]), "estimado": bool(e.get("pagamento_estimado")) or not e.get("data_pagamento")})
+        _anunciados_so_na_reserva(bc, out, vistos)
     finally:
         bc.close()
     return out, vistos
+
+
+def _anunciados_so_na_reserva(bc: sqlite3.Connection, out: list[dict], tickers: set[str]) -> None:
+    """Rendimento mensal (FII, Fiagro) já anunciado que só o Yahoo tem. A série da memória da bolsa só aceita o Yahoo 45
+    dias depois do último do Fundamentus, e o mês seguinte de um pagador mensal fica a 30. Só o que ainda vai ser pago
+    entra: o passado continua pela regra da série, a mesma do card e do imposto."""
+    import bolsa_ajuste as ba
+    hoje = date.today()
+    for tk in tickers:
+        fund = [dict(r) for r in bc.execute("SELECT tipo, data_ex, data_pagamento FROM evento WHERE ticker = ? AND fonte = 'fundamentus' "
+                                            "AND tipo IN ('dividendo','jcp','rendimento') AND data_ex IS NOT NULL ORDER BY data_ex", (tk,))]
+        if not fund or fund[-1]["tipo"] != "rendimento":
+            continue
+        prazos = sorted((date.fromisoformat(_iso_int(e["data_pagamento"])) - date.fromisoformat(_iso_int(e["data_ex"]))).days
+                        for e in fund[-12:] if e["data_pagamento"])
+        if not prazos:
+            continue
+        ultimo = date.fromisoformat(_iso_int(fund[-1]["data_ex"]))
+        ja = {e["data_ex"] for e in out if e["ticker"] == tk}
+        for e in bc.execute("SELECT data_ex, valor FROM evento WHERE ticker = ? AND fonte = 'yahoo_div' AND tipo = 'rendimento' AND valor > 0", (tk,)):
+            d_ex = date.fromisoformat(_iso_int(e["data_ex"]))
+            pag = d_ex + timedelta(days=prazos[len(prazos) // 2])
+            while pag.weekday() >= 5:
+                pag += timedelta(days=1)
+            if (d_ex - ultimo).days > ba.MARGEM_RESERVA_DIAS and pag >= hoje and d_ex.isoformat() not in ja:
+                out.append({"ticker": tk, "tipo": "rendimento", "data_ex": d_ex.isoformat(), "data_pagamento": pag.isoformat(),
+                            "valor": float(e["valor"]), "estimado": True})
 
 
 def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
@@ -1036,6 +1084,12 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
         rows = conn.execute(
             "SELECT * FROM proventos WHERE status != 'CANCELADO' ORDER BY data_pagamento ASC"
         ).fetchall()
+        # o que o extrato da B3 diz que caiu vale mais que a lista: esses créditos entram como estão, e no período que
+        # o extrato cobre um pagamento da lista sem crédito (repetido, ou que não saiu) não conta como recebido
+        creditos = _casar_extrato(conn)
+    pagos_pelo_extrato = {c["provento"]["id"] for c in creditos if c["provento"]}
+    inicio_extrato = min((c["data"] for c in creditos), default="")
+    fim_extrato = max((c["data"] for c in creditos), default="")
 
     recebidos_hoje = 0.0
     recebidos_mes = 0.0
@@ -1071,6 +1125,8 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
 
     for r in rows:
         d = dict(r)
+        if d["id"] in pagos_pelo_extrato:
+            continue   # entra pelo crédito do extrato, logo abaixo
         tk = d["ticker"].upper()
         it = itens_map.get(tk)
         fora_da_carteira = it is None
@@ -1099,39 +1155,55 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
 
         if qtd_el <= 0:
             continue
+        ordinario_em_reais = tp in TIPOS_RENDA_ORDINARIA - {"dividendo_internacional"} and (d["moeda"] or "BRL").upper() == "BRL"
+        if ordinario_em_reais and (d.get("fonte") or "") != "manual" and d_pag and inicio_extrato <= d_pag <= fim_extrato:
+            continue
         pre.append((d, tk, it, fora_da_carteira, tp, d_pag, qtd_el, estimado))
+
+    for c in creditos:
+        tk, ev = c["ticker"], c["provento"]
+        it = itens_map.get(tk)
+        d = {"id": ev["id"] if ev else None, "moeda": "BRL", "status": "PAGO", "status_pagamento": "PAGAMENTO_CONFIRMADO",
+             "data_pagamento": c["data"], "data_com": ev["data_com"] if ev else None, "url_documento": "",
+             "recorrencia": ev["recorrencia"] if ev else "RECORRENTE", "credito": c}
+        tp = ev["tipo_evento"] if ev else ("rendimento_fii" if c["tipo"] == "rendimento" else c["tipo"])
+        pre.append((d, tk, it or {}, it is None, tp, c["data"], c["quantidade"], False))
 
     # os 10% sobre dividendos dependem do total do mês na mesma empresa: soma tudo antes de calcular cada linha
     import bolsa_ajuste as ba
     acima = ba.dividendos_acima_do_limite(
-        (tk, tp, d_pag, float(d["valor_por_ativo"] or 0) * q, ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior"),
+        (tk, tp, d_pag, d["credito"]["bruto"] if "credito" in d else float(d["valor_por_ativo"] or 0) * q, ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior"),
          d.get("data_com"))
         for d, tk, it, _, tp, d_pag, q, _ in pre if (d["moeda"] or "BRL").upper() == "BRL")
 
     for d, tk, it, fora_da_carteira, tp, d_pag, qtd_el, estimado in pre:
-        regra_antiga_jcp = tp == "jcp" and (d.get("regra_tributaria") or "") in ("", "BR_JCP_LEI_9249_15") and d_pag >= "2026-01-01"
-        aliq = (float(d["aliquota_ir_pct"]) / 100.0) if d.get("aliquota_ir_pct") is not None and not regra_antiga_jcp else _aliquota_ir(
-            tp, d["moeda"], data_evento=d_pag or d.get("data_com") or d.get("data_ex") or "",
-            tipo_investidor=d.get("tipo_investidor") or "PF", jurisdicao=d.get("jurisdicao") or "BR",
-        )
-        if tp == "dividendo" and (d["moeda"] or "BRL").upper() == "BRL" and (d.get("regra_tributaria") or "").startswith(("BR_DIV_PF", "PADRAO", "BR_DIV_LEI")) or (
-                tp == "dividendo" and (d["moeda"] or "BRL").upper() == "BRL" and not d.get("regra_tributaria")):
-            # acima de R$ 50 mil no mês da mesma empresa (2026 em diante): 10% sobre o total; abaixo, isento
-            aliq = 0.0 if (ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior")) else ba.ir_dividendo(tk, d_pag, acima, d.get("data_com"))
-        bruto_orig = float(d["valor_por_ativo"]) * qtd_el
-        liq_orig = bruto_orig * (1.0 - aliq)
-
-        # Conversao cambial historica se em USD (sem usar dolar futuro!)
-        if (d["moeda"] or "BRL").upper() == "USD":
-            fx = _cambio_historico_em(d_pag, db_path=db_path)
-            if fx is None:
-                sem_cambio_qtd += 1
-                continue
-            val_brl = liq_orig * fx
-            bruto_brl = bruto_orig * fx
+        if "credito" in d:   # o extrato já traz o que caiu, líquido
+            val_brl, bruto_brl = d["credito"]["liquido"], d["credito"]["bruto"]
+            aliq = 1.0 - val_brl / bruto_brl if bruto_brl else 0.0
         else:
-            val_brl = liq_orig
-            bruto_brl = bruto_orig
+            regra_antiga_jcp = tp == "jcp" and (d.get("regra_tributaria") or "") in ("", "BR_JCP_LEI_9249_15") and d_pag >= "2026-01-01"
+            aliq = (float(d["aliquota_ir_pct"]) / 100.0) if d.get("aliquota_ir_pct") is not None and not regra_antiga_jcp else _aliquota_ir(
+                tp, d["moeda"], data_evento=d_pag or d.get("data_com") or d.get("data_ex") or "",
+                tipo_investidor=d.get("tipo_investidor") or "PF", jurisdicao=d.get("jurisdicao") or "BR",
+            )
+            if tp == "dividendo" and (d["moeda"] or "BRL").upper() == "BRL" and (d.get("regra_tributaria") or "").startswith(("BR_DIV_PF", "PADRAO", "BR_DIV_LEI")) or (
+                    tp == "dividendo" and (d["moeda"] or "BRL").upper() == "BRL" and not d.get("regra_tributaria")):
+                # acima de R$ 50 mil no mês da mesma empresa (2026 em diante): 10% sobre o total; abaixo, isento
+                aliq = 0.0 if (ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior")) else ba.ir_dividendo(tk, d_pag, acima, d.get("data_com"))
+            bruto_orig = float(d["valor_por_ativo"]) * qtd_el
+            liq_orig = bruto_orig * (1.0 - aliq)
+
+            # Conversao cambial historica se em USD (sem usar dolar futuro!)
+            if (d["moeda"] or "BRL").upper() == "USD":
+                fx = _cambio_historico_em(d_pag, db_path=db_path)
+                if fx is None:
+                    sem_cambio_qtd += 1
+                    continue
+                val_brl = liq_orig * fx
+                bruto_brl = bruto_orig * fx
+            else:
+                val_brl = liq_orig
+                bruto_brl = bruto_orig
 
         # Amortizacao / bonificacao / restituicao de capital NAO entram como renda ordinaria
         if tp in TIPOS_NAO_ORDINARIA and tp != "distribuicao_extraordinaria":
@@ -1183,6 +1255,13 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
                 por_trimestre[tri] = por_trimestre.get(tri, 0.0) + val_brl
                 por_ano[d_pag[:4]] = por_ano.get(d_pag[:4], 0.0) + val_brl
         else:
+            # "a receber" é o que ainda pode cair: pagamento marcado há no máximo um mês, ou, sem data de pagamento,
+            # data ex de até um ano atrás
+            if d.get("data_pagamento"):
+                if d["data_pagamento"][:10] < (hoje - timedelta(days=30)).isoformat():
+                    continue
+            elif (d.get("data_ex") or d.get("data_com") or hoje_s)[:10] < d_12m:
+                continue
             anunciados_total += val_brl
             bruto["anunciados"] += bruto_brl
             if d["status"] == "PENDENTE":
@@ -1253,7 +1332,7 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
             "acumulados_bruto": round(bruto["total"], 2), "acumulados_ir": round(bruto["total"] - acumulados_total, 2),
             "anunciados_bruto": round(bruto["anunciados"], 2), "anunciados_ir": round(bruto["anunciados"] - anunciados_total, 2),
         },
-        "proximos_pagamentos": proximos[:20],
+        "proximos_pagamentos": sorted(proximos, key=lambda x: (not x["data_pagamento"], x["data_pagamento"]))[:20],
         "participacao": {
             "por_empresa": [{"chave": k, "valor": round(v, 2)} for k, v in sorted(por_empresa.items(), key=lambda x: x[1], reverse=True)],
             "por_setor": [{"chave": k, "valor": round(v, 2)} for k, v in sorted(por_setor.items(), key=lambda x: x[1], reverse=True)],
