@@ -653,10 +653,11 @@ def _avisos_carteira(regra_id: int | None, db_path: str | None, agora_dt: dateti
     anos = (hoje.year - 1, hoje.year) if db_path in (None, get_db_path()) else ()
     for ano in anos:   # o DARF de dezembro vence em janeiro
         for m in imposto.apurar(ano, hoje=hoje).get("meses") or []:
-            d = m.get("darf")
-            if d and 0 <= (date.fromisoformat(d["vencimento"]) - hoje).days <= 10:
-                avisos.append((f"DARF vence em {dia(d['vencimento'])}", f"Imposto de {_reais(d['valor'])} sobre as vendas de {m['mes'][5:]}/{m['mes'][:4]}. "
-                               "Se já pagou, ignore.", "atencao", f"darf_{m['mes']}"))
+            for d in imposto.darfs(m):
+                if 0 <= (date.fromisoformat(d["vencimento"]) - hoje).days <= 10:
+                    de, chave = (" de cripto", "darf_cripto") if d.get("cripto") else ("", "darf")
+                    avisos.append((f"DARF{de} vence em {dia(d['vencimento'])}", f"Imposto de {_reais(d['valor'])} sobre as vendas de "
+                                   f"{m['mes'][5:]}/{m['mes'][:4]}. Se já pagou, ignore.", "atencao", f"{chave}_{m['mes']}"))
     for p in pagos:
         avisos.append((f"Provento de {p['ticker']} caiu", f"{_reais(p['valor_liquido'])} com pagamento em {dia(p['data_pagamento'])}.", "info", f"pago_{p['id']}"))
     return sum(_registrar_disparo(regra_id, "avisos_carteira", "CARTEIRA", t, msg, sev, chave_extra=chave, db_path=db_path, uma_vez=True)

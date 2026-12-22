@@ -64,6 +64,8 @@ REGRAS: dict[str, Regra] = {
                      nota="Direito de subscrição recebido da empresa tem custo zero: a venda é lucro inteiro, a 15%, sem a isenção."),
     "opcao": Regra("opcao", "comum", False, "confira", ("04", "04", "Ativos negociados em bolsa no Brasil (BDR, opções e outros)")),
     "outro": Regra("outro", "comum", False, "confira", None),
+    # cripto em corretora no Brasil: ganho de capital, com isenção até R$ 35 mil vendidos no mês
+    "cripto": Regra("cripto", "cripto", False, "confira", ("08", "02", "Outras criptomoedas (altcoins)")),
 }
 
 

@@ -96,9 +96,10 @@ def montar_pacote(ano: int) -> tuple[bytes, str]:
                           _n(fii.get("resultado")), _n(fii.get("prejuizo_a_compensar")), _n(fii.get("imposto")),
                           _n((m.get("irrf") or {}).get("abatido")), _n(darf.get("valor") if darf else 0),
                           "faltam compras no livro" if m.get("incompleto") else ""])
-        if darf:
-            linhas_darf.append([_mes(m["mes"]), darf.get("codigo") or "6015", _n(darf.get("valor")), _data(darf.get("vencimento")),
-                                "vencido" if darf.get("vencido") else "em dia"])
+        for d in (darf, m.get("darf_cripto")):
+            if d:
+                linhas_darf.append([_mes(m["mes"]), d.get("codigo") or "6015", _n(d.get("valor")), _data(d.get("vencimento")),
+                                    "vencido" if d.get("vencido") else "em dia"])
     arquivos["3-renda-variavel-mes-a-mes.csv"] = _csv(
         ["Mês", "Vendas de ações (operações comuns)", "Isento pelos R$ 20 mil", "Ganho isento com ações",
          "Comuns: resultado", "Comuns: prejuízo a compensar", "Comuns: imposto",
