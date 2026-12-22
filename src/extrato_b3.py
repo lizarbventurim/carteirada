@@ -6,13 +6,16 @@ Aceita os dois arquivos que a B3 deixa baixar (Excel .xlsx ou CSV):
   dinheiro trocou de mão (D+2), então a data do negócio é reconstruída voltando 2 pregões no calendário da B3.
 
 Regras:
-- Desdobro e grupamento chegam como ações creditadas/debitadas; no livro viram o fator, calculado com a posição
-  do papel naquele dia (o livro guarda "1 virou N", que é o que a conta da data com precisa).
+- Desdobro e grupamento viram o fator, calculado com a posição do papel naquele dia (o livro guarda "1 virou N", que
+  é o que a conta da data com precisa). O desdobro traz as ações a mais; o grupamento creditado traz a quantidade NOVA.
+  Os dois no mesmo dia: agrupa, sai a fração e o desdobro vale sobre o que sobrou, gravado no dia útil seguinte.
 - Importar o mesmo arquivo duas vezes não duplica nada: o que já está no livro (mesmo papel, dia, tipo e
   quantidade) é pulado, respeitando quantas vezes aparece (duas compras iguais no mesmo dia são reais).
 - Subscrição: o recibo entra como compra do papel definitivo pelo preço da subscrição (ITSA9 → ITSA3, XPML13 →
   XPML11); o direito (final 1, 2 ou 12) vendido é lucro com custo zero. Incorporação e troca de código (as duas pontas
-  no mesmo dia) passam o custo do papel velho para o novo, sem venda.
+  no mesmo dia) passam o custo do papel velho para o novo, sem venda. A "Atualização" de um código que sucedeu outro
+  (bolsa_sucessoes) vem só com o crédito, trazendo a posição inteira: se bate com o que há no código antigo, converte.
+- Empréstimo de ações não muda a posição: as liquidações da ida e da volta não são venda nem compra.
 - Linha que não é ação/FII/ETF (Tesouro, CDB, empréstimo de ações, transferência entre
   corretoras) é contada e listada como ignorada, nunca some sem aviso.
 - A carteira (tabela de ativos) não é alterada: o resultado mostra onde a posição do extrato difere dela.
@@ -186,6 +189,39 @@ def _calendario() -> list[int]:
         return []
 
 
+def _linhas_de_emprestimo(linhas: list[list], get) -> set[int]:
+    """Índices das liquidações que são empréstimo de ações, e não negócio. Na ida, o débito sem preço sai no dia da linha
+    "Empréstimo". Na volta, a B3 manda a linha "Empréstimo" sozinha e o papel retorna em até 4 dias, às vezes com preço."""
+    emprestimos, liquidacoes = [], []
+    for n, ln in enumerate(linhas):
+        mov = _norm(get(ln, "movimentacao"))
+        if not (mov.startswith("emprestimo") or mov.startswith("transferencia liquidacao")):
+            continue
+        chave = (_ticker(get(ln, "produto")), _num(get(ln, "quantidade")))
+        dia = _data(get(ln, "data"))
+        if not dia or not chave[0]:
+            continue
+        if mov.startswith("emprestimo"):
+            emprestimos.append((dia, chave))
+        else:
+            liquidacoes.append((dia, chave, n, _norm(get(ln, "entrada saida")).startswith("cred"), _num(get(ln, "preco unitario"))))
+    out: set[int] = set()
+    voltas = []   # linhas "Empréstimo" sem a saída no mesmo dia
+    for dia, chave in sorted(emprestimos):
+        ida = next((n for d, c, n, credito, px in liquidacoes if n not in out and (d, c) == (dia, chave) and not credito and not px), None)
+        if ida is None:
+            voltas.append((dia, chave))
+        else:
+            out.add(ida)
+    for dia, chave in voltas:
+        ate = (date.fromisoformat(dia) + timedelta(days=4)).isoformat()
+        volta = min(((d, n) for d, c, n, credito, _ in liquidacoes if n not in out and c == chave and credito and dia <= d <= ate),
+                    default=None)
+        if volta:
+            out.add(volta[1])
+    return out
+
+
 def interpretar(linhas: list[list]) -> dict:
     """Converte as linhas do extrato em movimentações do livro (ainda sem gravar)."""
     i0, cols, formato = _cabecalho(linhas)
@@ -196,11 +232,11 @@ def interpretar(linhas: list[list]) -> dict:
     conversoes: list[dict] = []
     proventos: list[dict] = []
     cal = _calendario() if formato == "movimentacao" else []
-
+    do_emprestimo = _linhas_de_emprestimo(linhas[i0 + 1:], get) if formato == "movimentacao" else set()
     def ignorar(motivo: str):
         ignoradas[motivo] = ignoradas.get(motivo, 0) + 1
 
-    for ln in linhas[i0 + 1:]:
+    for n, ln in enumerate(linhas[i0 + 1:]):
         if not any(str(c).strip() for c in ln):
             continue
         if formato == "negociacao":
@@ -260,6 +296,9 @@ def interpretar(linhas: list[list]) -> dict:
             if not q:
                 ignorar("liquidação sem quantidade")
                 continue
+            if n in do_emprestimo:
+                ignorar("empréstimo de ações (o papel continua seu)")
+                continue
             prazo = _prazo_liquidacao(dia)
             movs.append({"ticker": tk, "data": _pregoes_antes(dia, prazo, cal), "tipo": "compra" if credito else "venda",
                          "quantidade": q, "preco": px or 0.0, "origem": f"B3 movimentação (data do negócio = liquidação − {prazo} pregões)",
@@ -308,6 +347,7 @@ def interpretar(linhas: list[list]) -> dict:
             ignorar("capital devolvido (amortização e restituição entram pela memória da bolsa)")
         else:
             ignorar(f"movimentação {mov or '?'}")
+    trocas, conversoes = _separar_trocas_de_codigo(conversoes)
     # conversão só vale com as duas pontas no mesmo dia (sai um papel, entra outro); a ponta solta não muda nada
     for dia in sorted({c["data"] for c in conversoes}):
         do_dia = [c for c in conversoes if c["data"] == dia]
@@ -323,7 +363,32 @@ def interpretar(linhas: list[list]) -> dict:
                 ignorar("conversão sem as duas pontas no mesmo dia" if not (sai and entra) else "atualização do recibo para o papel (já contado na subscrição)")
     sobrando = _precificar_fracoes(movs, leiloes)
     return {"formato": formato, "movs": movs, "eventos": eventos, "ignoradas": ignoradas, "leiloes": sobrando, "proventos": proventos,
-            "opcoes": opcoes}
+            "opcoes": opcoes, "trocas": trocas}
+
+
+def _predecessores(tk: str) -> list[tuple[str, float]]:
+    """Códigos anteriores do papel, do mais novo ao mais velho, com quantas ações de hoje cada ação antiga virou."""
+    from bolsa_sucessoes import SUCESSOES
+    anterior = {novo: (antigo, fator) for antigo, novo, fator, _ in SUCESSOES}
+    out, total = [], 1.0
+    while tk in anterior and len(out) < len(anterior):
+        tk, fator = anterior[tk]
+        total *= fator
+        out.append((tk, total))
+    return out
+
+
+def _separar_trocas_de_codigo(conversoes: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Separa a "Atualização" que chega só com o crédito no código novo (a B3 não manda o débito do antigo). Ela é
+    resolvida depois, com a posição do livro."""
+    saidas = {(c["ticker"], c["data"]) for c in conversoes if c["tipo"] == "incorporacao_saida"}
+    trocas, resto = [], []
+    for c in conversoes:
+        codigos = [c["ticker"]] + [t for t, _ in _predecessores(c["ticker"])]
+        so_credito = c["tipo"] == "incorporacao_entrada" and "atualização" in c["origem"] and len(codigos) > 1 \
+            and not any((t, c["data"]) in saidas for t in codigos)
+        (trocas if so_credito else resto).append(c)
+    return trocas, resto
 
 
 def _subjacente(raiz: str) -> str | None:
@@ -401,24 +466,81 @@ def _posicao(movs: list[dict], ate: str) -> float:
     return q
 
 
-def _resolver_eventos(movs: list[dict], eventos: list[dict], existentes: dict[str, list[dict]]) -> tuple[list, list]:
-    """Desdobro/grupamento: ações creditadas/debitadas -> fator, com a posição do papel no dia anterior."""
+def _dia_util_seguinte(dia: str) -> str:
+    x = date.fromisoformat(dia) + timedelta(days=1)
+    while x.weekday() > 4:
+        x += timedelta(days=1)
+    return x.isoformat()
+
+
+def _converter(tk: str, dia: str, c: dict, posicao) -> tuple[list[dict], str | None]:
+    """Troca de código: a quantidade da "Atualização" é a posição inteira no código novo. Se ela bate com o que há nos
+    códigos anteriores (sozinhos ou somados ao que já há no novo), a posição e o custo passam para o novo. Sem nada no
+    código antigo é só a B3 confirmando a posição."""
+    antigos = [(a, posicao(a, dia), fator) for a, fator in _predecessores(tk)]
+    antigos = [(a, q, fator) for a, q, fator in antigos if q > 1e-9]
+    if not antigos:
+        return [], None
+    vem = sum(q * fator for _, q, fator in antigos)
+    if not any(abs(c["quantidade"] - x) < 1e-6 for x in (vem, vem + posicao(tk, dia))):
+        nomes = ", ".join(f"{q:g} {a}" for a, q, _ in antigos)
+        return [], f"troca de código para {tk} em {dia}: a B3 informa {c['quantidade']:g} ações, o livro tem {nomes}; nada foi convertido"
+    movs = []
+    for a, q, fator in antigos:
+        base = {"data": dia, "preco": 0.0, "origem": f"B3 movimentação (atualização: {a} → {tk})", "instituicao": c.get("instituicao") or ""}
+        movs.append({**base, "ticker": a, "tipo": "incorporacao_saida", "quantidade": round(q, 6)})
+        movs.append({**base, "ticker": tk, "tipo": "incorporacao_entrada", "quantidade": round(q * fator, 6)})
+    return movs, None
+
+
+def _resolver_eventos(movs: list[dict], eventos: list[dict], existentes: dict[str, list[dict]], trocas: list[dict] = (),
+                      do_arquivo: list[dict] = ()) -> tuple[list, list]:
+    """Desdobro/grupamento: ações da linha -> fator, com a posição do papel no dia anterior. Trocas de código entram na
+    mesma fila, por data, porque um evento pode depender da posição que a troca trouxe e vice-versa."""
     agrup: dict[tuple, float] = {}
     for e in eventos:
         agrup[(e["ticker"], e["data"], e["tipo"])] = agrup.get((e["ticker"], e["data"], e["tipo"]), 0.0) + e["delta"]
+    atualizacoes: dict[tuple, dict] = {}   # o mesmo papel em duas corretoras vem em duas linhas
+    for c in trocas:
+        a = atualizacoes.setdefault((c["ticker"], c["data"], "troca"), {**c, "quantidade": 0.0})
+        a["quantidade"] += c["quantidade"]
+    fracoes: dict[tuple, float] = {}
+    for m in do_arquivo:
+        if m["origem"].startswith("B3 movimentação (fração"):
+            fracoes[(m["ticker"], m["data"])] = fracoes.get((m["ticker"], m["data"]), 0.0) + m["quantidade"]
     novos, problemas = [], []
-    for (tk, dia, tipo), delta in sorted(agrup.items(), key=lambda x: x[0][1]):
-        base = existentes.get(tk, []) + [m for m in movs + novos if m["ticker"] == tk]
-        antes = _posicao(base, (date.fromisoformat(dia) - timedelta(days=1)).isoformat())
-        depois = antes + delta
+    agrupado: dict[tuple, float] = {}   # (papel, dia) → o que sobrou do grupamento desse dia, já sem a fração
+
+    def posicao(tk: str, ate: str) -> float:
+        return _posicao(existentes.get(tk, []) + [m for m in movs + novos if m["ticker"] == tk], ate)
+
+    fila = {**agrup, **atualizacoes}
+    for (tk, dia, tipo), valor in sorted(fila.items(), key=lambda x: (x[0][1], {"troca": 0, "grupamento": 1}.get(x[0][2], 2))):
+        if tipo == "troca":
+            convertidos, problema = _converter(tk, dia, valor, posicao)
+            novos.extend(convertidos)
+            if problema:
+                problemas.append(problema)
+            continue
+        antes = posicao(tk, (date.fromisoformat(dia) - timedelta(days=1)).isoformat())
+        quando = dia
+        if tipo == "desdobramento" and (tk, dia) in agrupado:
+            antes, quando = agrupado[(tk, dia)], _dia_util_seguinte(dia)
+        # grupamento creditado traz a quantidade nova; debitado, as ações que saíram
+        depois = valor if tipo == "grupamento" and valor > 0 else antes + valor
         if antes <= 0 or depois <= 0:
             problemas.append(f"{tipo} de {tk} em {dia}: sem posição anterior no livro para calcular a proporção")
+            continue
+        if tipo == "grupamento":
+            agrupado[(tk, dia)] = depois - fracoes.get((tk, dia), 0.0)
+        # já gravado por uma importação anterior: recalcular contaria o mesmo evento duas vezes nas contas seguintes
+        if any(m["tipo"] == tipo and m["data"] == quando for m in existentes.get(tk, [])):
             continue
         fator = depois / antes if tipo == "desdobramento" else antes / depois
         if fator <= 1:
             problemas.append(f"{tipo} de {tk} em {dia}: a quantidade não bate ({antes:g} → {depois:g})")
             continue
-        novos.append({"ticker": tk, "data": dia, "tipo": tipo, "quantidade": round(fator, 6), "preco": 0.0,
+        novos.append({"ticker": tk, "data": quando, "tipo": tipo, "quantidade": round(fator, 10), "preco": 0.0,
                       "origem": f"B3 movimentação ({antes:g} → {depois:g} ações)"})
     return novos, problemas
 
@@ -530,7 +652,7 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
             return out
         # primeiro tira o que já está no livro; só então calcula a proporção de desdobros com a posição verdadeira
         gravar = sem_repetidas(r["movs"])
-        eventos, problemas = _resolver_eventos(gravar, r["eventos"], existentes)
+        eventos, problemas = _resolver_eventos(gravar, r["eventos"], existentes, r.get("trocas") or [], r["movs"])
         gravar += sem_repetidas(eventos)
         todos = r["movs"] + eventos
         for l in r.get("leiloes") or []:
