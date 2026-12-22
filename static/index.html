@@ -293,6 +293,33 @@
       <!-- ABA 3: RADAR INTELIGENTE & MEMÓRIA DE MERCADO B3 (V3.2)   -->
       <!-- ========================================================= -->
       <section id="tab-planejamento" class="view" data-testid="tab-planejamento">
+        <div class="card" data-testid="pl-reserva"><div class="card-head-row"><div><h3>Reserva de emergência</h3>
+          <p class="muted">Diga quanto gasta por mês e marque o dinheiro que dá para sacar rápido.</p></div></div>
+          <div id="pl-res"></div>
+          <form id="pl-res-form" class="add-form sem-polir sem-ficha">
+            <label class="fld"><span>Gasto por mês, em R$</span><input name="gasto_mensal" data-testid="pl-res-gasto" inputmode="decimal" placeholder="3.000,00" required /></label>
+            <label class="fld"><span>Meses a cobrir</span><input name="reserva_meses" data-testid="pl-res-meses" type="number" min="1" max="60" value="6" required /></label>
+            <fieldset id="pl-res-ativos" data-testid="pl-res-ativos"></fieldset>
+            <button type="submit" class="pill-btn pill-orange" data-testid="pl-res-salvar">Salvar reserva</button>
+            <p class="neg" role="alert"></p>
+          </form></div>
+        <div class="card" data-testid="pl-aporte"><div class="card-head-row"><div><h3>Meta de aporte mensal</h3>
+          <p class="muted">Quanto você planejou e quanto entrou nos últimos 6 meses, já descontando o que saiu.</p></div></div>
+          <form id="pl-ap-form" class="add-form sem-polir sem-ficha">
+            <label class="fld"><span>Meta por mês, em R$</span><input name="aporte_meta" data-testid="pl-ap-meta" inputmode="decimal" placeholder="500,00" required /></label>
+            <button type="submit" class="pill-btn pill-orange" data-testid="pl-ap-salvar">Salvar meta</button>
+            <p class="neg" role="alert"></p>
+          </form>
+          <div id="pl-ap"></div></div>
+        <div class="card" data-testid="pl-rendimento"><div class="card-head-row"><div><h3>Contra o CDI e a inflação</h3>
+          <p class="muted">Só os papéis da B3 entram nesta conta: renda fixa, exterior e cripto ficam de fora.</p></div></div>
+          <div id="pl-rend"></div></div>
+        <div class="card" data-testid="pl-relatorio"><div class="card-head-row"><div><h3>Relatório do mês</h3>
+          <p class="muted">Uma página com aportes, proventos, patrimônio, rentabilidade e imposto.</p></div></div>
+          <form class="add-form sem-polir sem-ficha" action="/relatorio" method="get" target="_blank">
+            <label class="fld"><span>Mês</span><input name="mes" id="pl-rel-mes" data-testid="pl-rel-mes" type="month" required /></label>
+            <button type="submit" class="pill-btn pill-orange" data-testid="pl-rel-abrir">Abrir relatório</button>
+          </form></div>
         <div class="card" data-testid="pl-fechamento"><div class="card-head-row"><div><h3>Fechamento do mês</h3>
           <p class="muted">Quanto o patrimônio mudou: o que foi dinheiro novo e o que foi valorização. Os proventos recebidos aparecem à parte.</p></div></div>
           <div id="pl-fech"></div></div>
