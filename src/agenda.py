@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 
 from db import conectar
-from imposto import apurar
+from imposto import apurar, darfs
 from robo import brl
 
 MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho",
@@ -50,11 +50,12 @@ def eventos(hoje: date | None = None) -> list[dict]:
     # o DARF de dezembro vence em janeiro: olha também o ano anterior
     for ano in (hoje.year - 1, hoje.year):
         for m in apurar(ano, hoje=hoje).get("meses", []):
-            darf = m.get("darf")
-            venc = _dia(darf["vencimento"]) if darf else None
-            if venc and venc >= hoje:
-                out.append({"uid": f"darf-{m['mes']}", "data": venc,
-                            "titulo": f"DARF de {MESES[int(m['mes'][5:7]) - 1]} vence ({brl(darf['valor'])})"})
+            for darf in darfs(m):
+                venc = _dia(darf["vencimento"])
+                if venc and venc >= hoje:
+                    sufixo = "-cripto" if darf.get("cripto") else ""
+                    out.append({"uid": f"darf-{m['mes']}{sufixo}", "data": venc,
+                                "titulo": f"DARF de {MESES[int(m['mes'][5:7]) - 1]}{' (cripto)' if sufixo else ''} vence ({brl(darf['valor'])})"})
     return sorted(out, key=lambda e: (e["data"], e["uid"]))
 
 

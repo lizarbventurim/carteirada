@@ -8,7 +8,7 @@
   const cls = (v) => (v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "");
   const mesBR = (m) => ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][+m.slice(5, 7) - 1] + "/" + m.slice(0, 4);
   const dataBR = (d) => (d ? d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4) : "—");
-  let ANO = null, AP = null, DEC = null, ABA = "meses", DARF = null;
+  let ANO = null, AP = null, DEC = null, ABA = "meses", DARF = null, DARF_CRIPTO = false;
 
   async function carregar() {
     const root = $("ir-root");
@@ -45,21 +45,34 @@
 
   function statusMes(m) {
     const cs = m.categorias;
-    if (m.darf) return ["darf", "DARF"];
+    if (m.darf || m.darf_cripto) return ["darf", "DARF"];
     if (m.incompleto) return ["inc", "incompleto"];
     if (m.ir_bruto) return ["ir", "IR guardado"];
     if (cs.comum.resultado < 0 || cs.fii.resultado < 0 || cs.day_trade.resultado < 0) return ["prej", "prejuízo"];
     if (m.ganho_isento_acoes + m.ganho_isento_fi_infra > 0) return ["isento", "isento"];
-    if (m.vendas_total) return ["venda", "vendeu"];
+    if (m.cripto?.isento && !m.vendas_total) return ["isento", "isento"];
+    if (m.vendas_total || m.cripto?.vendas) return ["venda", "vendeu"];
     return ["vazio", "sem venda"];
   }
 
   function faixaHtml() {
     return `<div class="ir-faixa">${AP.meses.map((m) => {
       const [k, t] = statusMes(m);
-      return `<button class="ir-mes ${k}" ${m.vendas_total || m.incompleto ? `data-ops="${e(m.mes)}"` : "disabled"} title="${mesBR(m.mes)}: ${t}">
+      return `<button class="ir-mes ${k}" ${m.vendas_total || m.incompleto || m.cripto?.vendas ? `data-ops="${m.vendas_total || m.incompleto ? "" : "c:"}${e(m.mes)}"` : "disabled"} title="${mesBR(m.mes)}: ${t}">
         <span>${mesBR(m.mes).slice(0, 3)}</span><b>${t}</b></button>`;
     }).join("")}</div>`;
+  }
+
+  function criptoHtml() {
+    const meses = AP.meses.filter((m) => m.cripto?.vendas || m.darf_cripto);
+    if (!meses.length) return "";
+    return `<div class="card" data-testid="ir-cripto"><h3>Cripto</h3><p class="muted">Vendas de todas as moedas até R$ 35 mil no mês são isentas. Acima disso, 15% sobre o ganho, em guia separada da bolsa.</p>
+      <div class="table-wrap"><table class="ir-tab"><thead><tr><th>Mês</th><th class="num">Vendas</th><th class="num">Resultado</th><th class="num">IR do mês</th><th>DARF</th></tr></thead>
+      <tbody>${meses.map((m) => { const c = m.cripto, d = m.darf_cripto; return `<tr><td><button class="link-btn" data-ops="c:${e(m.mes)}">${mesBR(m.mes)} ▾</button>${c.incompleto ? '<div class="ir-sub neg">incompleto: falta compra ou preço</div>' : ""}</td>
+        <td class="num">${brl(c.vendas)}<div class="ir-sub ${c.isento ? "pos" : ""}">${c.isento ? "até R$ 35 mil: isento" : c.vendas ? "acima de R$ 35 mil" : ""}</div></td>
+        <td class="num ${cls(c.resultado)}">${brl(c.resultado)}</td><td class="num">${c.imposto ? brl(c.imposto) : '<span class="muted">—</span>'}</td>
+        ${d ? darfCel({ darf: d, mes: m.mes }).replace("data-darf=", 'data-cripto="1" data-darf=') : `<td class="muted">${c.guardado ? "guardado " + brl(c.guardado) : "Nada a pagar"}</td>`}</tr>
+        <tr class="ir-ops hidden" data-ops-de="c:${e(m.mes)}"><td colspan="5">${opsHtml({ operacoes: m.operacoes.filter((o) => o.categoria === "cripto") })}</td></tr>`; }).join("")}</tbody></table></div></div>`;
   }
 
   function mesesHtml() {
@@ -70,7 +83,7 @@
     return `<div class="card"><p class="ir-ajuda">Cada quadrinho é um mês. Clique num mês com venda para ver as operações; clique no valor do DARF para ver os campos da guia.</p>
       ${faixaHtml()}
       ${darfHtml()}
-      ${!linhas.length ? `<p class="muted ir-centro">Nenhuma venda em ${ANO}: sem imposto a apurar no ano.</p>` : `
+      ${!linhas.length && AP.meses.some((m) => m.cripto?.vendas) ? "" : !linhas.length ? `<p class="muted ir-centro">Nenhuma venda em ${ANO}: sem imposto a apurar no ano.</p>` : `
       <div class="table-wrap"><table class="ir-tab">
         <thead><tr><th>Mês</th><th class="num">Vendas de ações</th><th class="num">Comuns (15%)</th><th class="num">Day trade (20%)</th>
           <th class="num">FII e Fiagro (20%)</th><th class="num">Isento</th><th class="num">IR do mês</th><th class="num">IRRF abatido</th><th>DARF 6015</th></tr></thead>
@@ -91,19 +104,19 @@
           <td class="num pos">${AP.resumo.ganho_isento ? brl(AP.resumo.ganho_isento) : ""}</td><td></td><td></td>
           <td class="muted">${fim.acumulado_para_proximo ? `${brl(fim.acumulado_para_proximo)} guardado (abaixo de R$ 10)` : ""}</td></tr></tfoot></table></div>`}
       ${quietos.length && linhas.length ? `<p class="ir-sub ir-centro">Sem venda em ${quietos.join(", ")}: nada a apurar nesses meses, os saldos só passam adiante.</p>` : ""}
-    </div>`;
+    </div>${criptoHtml()}`;
   }
 
   function opsHtml(m) {
     return `<table class="ir-tab ir-mini"><thead><tr><th>Data</th><th>Papel</th><th>Tipo</th><th class="num">Qtd</th><th class="num">Venda</th><th class="num">Custo médio</th><th class="num">Resultado</th></tr></thead>
-      <tbody>${m.operacoes.map((o) => `<tr><td>${dataBR(o.data)}</td><td>${e(o.ticker)}</td><td>${o.day_trade ? "day trade" : o.abertura_lancador ? "opção · lançamento" : o.vencida ? "opção · venceu sem exercício" : o.evento_opcao ? "opção · recompra" : e(o.tipo)}${o.isencao_20k && !o.day_trade ? " · isenção 20 mil" : ""}</td>
+      <tbody>${m.operacoes.filter((o) => o.categoria !== "cripto" || !m.categorias).map((o) => `<tr><td>${dataBR(o.data)}</td><td>${e(o.ticker)}</td><td>${o.day_trade ? "day trade" : o.abertura_lancador ? "opção · lançamento" : o.vencida ? "opção · venceu sem exercício" : o.evento_opcao ? "opção · recompra" : e(o.tipo)}${o.isencao_20k && !o.day_trade ? " · isenção 20 mil" : ""}</td>
         <td class="num">${n(o.quantidade, o.quantidade % 1 ? 4 : 0)}</td><td class="num">${brl(o.valor_venda)}</td><td class="num">${o.sem_custo ? '<span class="neg">falta a compra</span>' : o.sem_preco ? '<span class="neg">falta o preço</span>' : brl(o.custo)}</td><td class="num ${cls(o.resultado)}">${o.sem_custo || o.sem_preco ? '<span class="muted">fora do cálculo</span>' : brl(o.resultado)}</td></tr>`).join("")}</tbody></table>`;
   }
 
   function darfHtml() {
     const m = DARF && AP.meses.find((x) => x.mes === DARF);
-    if (!m || !m.darf) return "";
-    const d = m.darf;
+    const d = m && (DARF_CRIPTO ? m.darf_cripto : m.darf);
+    if (!d) return "";
     const campos = [["02 · Período de apuração", dataBR(d.periodo_apuracao)], ["03 · CPF", "o seu"], ["04 · Código da receita", d.codigo],
       ["06 · Data de vencimento", dataBR(d.vencimento)], ["07 · Valor do principal", n(d.valor)],
       ...(d.atraso ? [["08 · Valor da multa", n(d.atraso.multa)], ["09 · Valor dos juros", n(d.atraso.juros)], ["10 · Valor total", n(d.atraso.total)]] : [["10 · Valor total", n(d.valor)]])];
@@ -111,7 +124,7 @@
       <div class="ir-darf-campos">${campos.map(([k, v]) => `<div><span>${k}</span><b class="num">${e(v)}</b><button class="link-btn" data-copiar="${e(v)}">copiar</button></div>`).join("")}</div>
       ${d.inclui_meses_anteriores ? `<p class="muted">Inclui ${brl(d.inclui_meses_anteriores)} de meses anteriores que ficaram abaixo de R$ 10.</p>` : ""}
       ${d.atraso ? `<p class="neg">Venceu há ${d.atraso.dias} dia${d.atraso.dias === 1 ? "" : "s"}. Pagando hoje (${dataBR(d.atraso.pagando_em)}): multa de ${n(d.atraso.multa_pct)}% (0,33% ao dia, até 20%) e juros de ${n(d.atraso.juros_pct)}% (Selic dos meses de atraso + 1% no mês do pagamento)${d.atraso.juros_estimado ? ", com a Selic do último mês publicado repetida nos meses que o Banco Central ainda não divulgou" : ""}. Pague no mesmo dia: os valores mudam a cada dia. O Sicalc da Receita confere a conta.</p>` : ""}
-      <p class="muted">Gere e pague pelo Sicalc Web da Receita Federal ou pelo app da Receita, com estes campos. Composição: IR ${brl(m.ir_bruto)} − IRRF ${brl(m.irrf.abatido)}${d.inclui_meses_anteriores ? " + acumulado " + brl(d.inclui_meses_anteriores) : ""}.</p></div>`;
+      <p class="muted">Gere e pague pelo Sicalc Web da Receita Federal ou pelo app da Receita, com estes campos. Composição: IR ${DARF_CRIPTO ? brl(m.cripto.imposto) + " sobre cripto" : brl(m.ir_bruto) + " − IRRF " + brl(m.irrf.abatido)}${d.inclui_meses_anteriores ? " + acumulado " + brl(d.inclui_meses_anteriores) : ""}.</p></div>`;
   }
 
   function bensTabela(lista, ano) {
@@ -136,6 +149,7 @@
           ${linha("Lucros e dividendos recebidos", ri.dividendos, ri.dividendos_irrf > 0 ? `retido na fonte ${brl(ri.dividendos_irrf)} (10% acima de R$ 50 mil no mês da mesma empresa)` : "")}
           ${linha("Rendimentos de FII e Fiagro", ri.rendimentos_fii_fiagro)}
           ${linha("Ganho com ações", ri.ganho_acoes_ate_20mil, "meses com vendas até R$ 20 mil")}
+          ${ri.ganho_cripto_ate_35mil ? linha("Ganho com cripto", ri.ganho_cripto_ate_35mil, "meses com vendas até R$ 35 mil") : ""}
           ${ri.ganho_fi_infra ? linha("Ganho com FI-Infra", ri.ganho_fi_infra) : ""}</div>
         <div class="ir-bloco"><h4>Rendimentos Sujeitos à Tributação Exclusiva</h4>
           ${linha("Juros sobre capital próprio (líquido)", te.jcp_liquido, `bruto ${brl(te.jcp_bruto)} · retido na fonte ${brl(te.jcp_irrf)}`)}
@@ -172,7 +186,7 @@
   }
 
   function veredito(r) {
-    const venc = AP.meses.filter((m) => m.darf && m.darf.vencido).length;
+    const venc = AP.meses.flatMap((m) => [m.darf, m.darf_cripto]).filter((d) => d && d.vencido).length;
     if (AP.meses.some((m) => m.incompleto)) return `${ANO}: cálculo incompleto, faltam compras no livro (veja os meses marcados)`;
     if (venc) return `${ANO}: ${venc} DARF vencido${venc > 1 ? "s" : ""}, pague pelo Sicalc com multa e juros`;
     if (r.darf_total) return `${ANO}: ${brl(r.darf_total)} em ${r.darfs} DARF${r.darfs > 1 ? "s" : ""}`;
@@ -233,8 +247,8 @@
       ${fd}
       ${bonusCardHtml()}
       ${UI.faixa([
-        { rot: "A pagar em DARF no ano", val: UI.dinheiro(r.darf_total), cls: r.darf_total ? "ambar" : "", sub: `${r.darfs} guia${r.darfs === 1 ? "" : "s"} · código 6015${r.darf_total_hoje > r.darf_total + 0.004 ? ` · ${brl(r.darf_total_hoje)} pagando hoje, com multa e juros dos vencidos` : ""}${r.abaixo_de_10_guardado ? ` · ${brl(r.abaixo_de_10_guardado)} guardado: abaixo de R$ 10 só paga quando somar` : ""}` },
-        { rot: "Lucro que ficou isento", val: UI.dinheiro(r.ganho_isento), cls: r.ganho_isento ? "pos" : "", sub: "ações em meses com vendas até R$ 20 mil não pagam IR" },
+        { rot: "A pagar em DARF no ano", val: UI.dinheiro(r.darf_total), cls: r.darf_total ? "ambar" : "", sub: `${r.darfs} guia${r.darfs === 1 ? "" : "s"}${r.darf_total_hoje > r.darf_total + 0.004 ? ` · ${brl(r.darf_total_hoje)} pagando hoje, com multa e juros dos vencidos` : ""}${r.abaixo_de_10_guardado ? ` · ${brl(r.abaixo_de_10_guardado)} guardado: abaixo de R$ 10 só paga quando somar` : ""}` },
+        { rot: "Lucro que ficou isento", val: UI.dinheiro(r.ganho_isento), cls: r.ganho_isento ? "pos" : "", sub: "ações até R$ 20 mil e cripto até R$ 35 mil vendidos no mês não pagam IR" },
         { rot: "Prejuízo guardado", val: UI.dinheiro(prej), cls: prej ? "neg" : "", sub: prej ? `abate o imposto dos próximos lucros · comuns ${brl(pz.comum)} · day trade ${brl(pz.day_trade)} · FII ${brl(pz.fii)}` : "nenhum prejuízo para abater" },
         { rot: "IR retido que sobrou", val: UI.dinheiro(r.irrf_sobra_para_declaracao), sub: "o “dedo-duro” da corretora: entra na declaração anual" },
       ])}
@@ -261,7 +275,7 @@
     if (ab) { ABA = ab.dataset.irAba; render(); return; }
     if (ev.target.closest("[data-fechar-darf]")) { DARF = null; render(); return; }
     const d = ev.target.closest("[data-darf]");
-    if (d) { DARF = d.dataset.darf; render(); document.querySelector(".ir-darf-painel")?.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
+    if (d) { DARF = d.dataset.darf; DARF_CRIPTO = !!d.dataset.cripto; render(); document.querySelector(".ir-darf-painel")?.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
     const o = ev.target.closest("[data-ops]");
     if (o) document.querySelector(`[data-ops-de="${o.dataset.ops}"]`)?.classList.toggle("hidden");
   });

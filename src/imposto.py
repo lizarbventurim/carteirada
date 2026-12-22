@@ -20,6 +20,9 @@ Regras aplicadas (pessoa física, mercado à vista na B3):
 - Prejuízo acumula entre meses e anos, separado por categoria.
 - IRRF ("dedo-duro"): 0,005% sobre as vendas comuns e 1% sobre o resultado positivo do day trade. Abate o IR do
   mês, e o que sobra abate os meses seguintes do mesmo ano.
+- Cripto em corretora no Brasil: vendas de todas as moedas somando até R$ 35 mil no mês são isentas; acima disso,
+  15% sobre o ganho de cada moeda (prejuízo não abate ganho de outra moeda nem de outro mês). Guia própria, código 1897
+  (4600 até abril de 2026). Conta no exterior segue outra regra (Lei 14.754/2023), que o app não calcula.
 - DARF código 6015, vencimento no último dia útil do mês seguinte. Abaixo de R$ 10 não se paga: soma com o mês
   seguinte.
 - Custo: preço médio ponderado. Desdobramento e grupamento mudam a quantidade, não o custo total. Bonificação
@@ -39,6 +42,11 @@ LIMITE_VENDAS_DECLARAR = 40000.0   # IRPF: soma das vendas em bolsa no ano acima
 LIMITE_ISENCAO = 20000.0
 DARF_MINIMO = 10.0
 CODIGO_DARF = "6015"
+LIMITE_CRIPTO = 35000.0        # soma das vendas de todas as criptos no mês
+ALIQ_CRIPTO = 0.15             # ganho de capital até R$ 5 milhões
+# ADE Codar 16/2026 (DOU de 29/04/2026): código próprio para cripto; antes era o genérico de ganho de capital
+CODIGO_DARF_CRIPTO, CODIGO_DARF_CRIPTO_ANTIGO = "1897", "4600"
+CORRETORAS_DE_FORA = ("BINANCE", "COINBASE", "BYBIT", "KRAKEN", "OKX", "KUCOIN")
 IRRF_SWING = 0.00005
 IRRF_DT = 0.01
 ROTULO = {"comum": "Operações comuns (15%)", "day_trade": "Day trade (20%)", "fii": "FII e Fiagro (20%)"}
@@ -119,7 +127,7 @@ def classificar(ticker: str) -> dict:
     tk = regras_ir.base_do_recibo(original) or original   # recibo de subscrição é o papel subscrito (XPML13 → XPML11)
     classe = subtipo = None
     nome = ""
-    carteira = None
+    carteira = r = None
     try:
         from db import conectar
         with conectar() as c:
@@ -140,7 +148,9 @@ def classificar(ticker: str) -> dict:
         if carteira[0] in ("etf", "fii"):
             classe, nome = carteira[0], nome or carteira[1]
     misto = False
-    if _OPCAO.match(tk):
+    if _eh_cripto(tk, r, reg, carteira):
+        tipo = "cripto"
+    elif _OPCAO.match(tk):
         tipo = "opcao"
     elif regras_ir.eh_direito_de_subscricao(tk):
         tipo = "direito"
@@ -170,6 +180,33 @@ def classificar(ticker: str) -> dict:
 
 
 # ------------------------------------------------------------------ calendário
+def _eh_cripto(tk: str, catalogo, reg, carteira) -> bool:
+    """A carteira diz quem é cripto; vendida por inteiro, a linha some e vale a lista de moedas (nenhum papel da B3
+    é só letras)."""
+    if carteira:
+        return carteira[0] == "cripto"
+    if catalogo or reg or any(ch.isdigit() for ch in tk):
+        return False
+    from cripto_ao_vivo import NOMES, eh_cripto
+    return tk in NOMES or eh_cripto(tk)
+
+
+def _darf_cripto(mes: str, devido: float, acumulado: float, hoje: date) -> dict:
+    venc = vencimento_darf(mes)
+    fim = date(int(mes[:4]) + (mes[5:7] == "12"), int(mes[5:7]) % 12 + 1, 1) - timedelta(days=1)
+    darf = {"valor": round(devido, 2), "codigo": CODIGO_DARF_CRIPTO if mes >= "2026-05" else CODIGO_DARF_CRIPTO_ANTIGO,
+            "periodo_apuracao": fim.isoformat(), "vencimento": venc.isoformat(), "vencido": venc < hoje,
+            "inclui_meses_anteriores": round(acumulado, 2), "cripto": True}
+    if venc < hoje:
+        darf["atraso"] = acrescimos_darf(devido, venc, hoje)
+    return darf
+
+
+def darfs(mes: dict) -> list[dict]:
+    """As guias de um mês apurado: a da bolsa e a da cripto têm códigos diferentes e se pagam separadas."""
+    return [d for d in (mes.get("darf"), mes.get("darf_cripto")) if d]
+
+
 def ultimo_dia_util(ano: int, mes: int) -> date:
     from opcoes import dia_util
     d = (date(ano + (mes == 12), mes % 12 + 1, 1) - timedelta(days=1))
@@ -438,7 +475,7 @@ def processar(movs: list[dict], preco_do_dia=None) -> dict:
             info = cl(tk)
             pc = d["cv"] / d["cq"] if d["cq"] else 0.0
             pv = d["vv"] / d["vq"] if d["vq"] else 0.0
-            dt = min(d["cq"], d["vq"])
+            dt = 0.0 if info["categoria"] == "cripto" else min(d["cq"], d["vq"])
             if dt > 0 and tk in misturou:
                 avisos.append(f"{tk}: day trade em {dia[8:10]}/{dia[5:7]}/{dia[:4]} juntou operação sem corretora com a corretora do dia. "
                               "Se foi em outra corretora, informe em Compras e vendas: aí é operação comum.")
@@ -630,13 +667,32 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
     prejuizo_no_ano = dict(prejuizo)
     irrf_saldo = 0.0
     acumulado_darf = 0.0
+    acumulado_cripto = 0.0
     saida = []
     todos = sorted(set(meses_com_venda) | {f"{ano}-{m:02d}" for m in range(1, 13) if date(ano, m, 1) <= hoje})
     ano_irrf = None
     for mes in todos:
         if int(mes[:4]) != ano_irrf:
             ano_irrf, irrf_saldo = int(mes[:4]), 0.0  # IRRF que sobra não passa de um ano para o outro (vai para a declaração)
-        vs = [v for v in r["vendas"] if v["data"][:7] == mes]
+        todas = [v for v in r["vendas"] if v["data"][:7] == mes]
+        vs = [v for v in todas if v["categoria"] != "cripto"]   # a cripto tem conta e guia próprias
+        cr = [v for v in todas if v["categoria"] == "cripto"]
+        vendas_cripto = sum(v["valor_venda"] for v in cr)
+        por_moeda = defaultdict(float)
+        for v in cr:
+            if not (v.get("sem_custo") or v.get("sem_preco")):
+                por_moeda[v["ticker"]] += v["resultado"]
+        ganho_cripto = sum(x for x in por_moeda.values() if x > 0)   # prejuízo de uma moeda não abate o ganho de outra
+        cripto_isento = vendas_cripto <= LIMITE_CRIPTO
+        ir_cripto = 0.0 if cripto_isento else ganho_cripto * ALIQ_CRIPTO
+        devido_cripto = ir_cripto + acumulado_cripto
+        darf_cripto = None
+        if devido_cripto >= DARF_MINIMO:
+            darf_cripto = _darf_cripto(mes, devido_cripto, acumulado_cripto, hoje)
+            acumulado_cripto = 0.0
+        else:
+            acumulado_cripto = devido_cripto
+        sem_custo_cripto = [v for v in cr if v.get("sem_custo") or v.get("sem_preco")]
         vendas_acoes = sum(v["valor_venda"] for v in vs if v["isencao_20k"] and not v["day_trade"])
         isento_mes = vendas_acoes <= LIMITE_ISENCAO
         res = {"comum": 0.0, "day_trade": 0.0, "fii": 0.0}
@@ -719,9 +775,14 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
                 "irrf": {"swing": round(irrf_swing, 2), "day_trade": round(irrf_dt, 2), "abatido": round(abatido, 2), "saldo_a_compensar": round(irrf_saldo, 2)},
                 "incompleto": bool(sem_custo), "vendas_sem_custo": round(sum(v["valor_venda"] for v in sem_custo), 2),
                 "darf": darf, "acumulado_para_proximo": round(acumulado_darf, 2) if darf is None and acumulado_darf > 0 else 0.0,
-                "operacoes": vs,
+                "operacoes": todas,
+                "darf_cripto": darf_cripto,
+                "cripto": {"vendas": round(vendas_cripto, 2), "resultado": round(sum(por_moeda.values()), 2), "isento": cripto_isento and vendas_cripto > 0,
+                           "ganho_isento": round(ganho_cripto, 2) if cripto_isento else 0.0, "imposto": round(ir_cripto, 2),
+                           "incompleto": bool(sem_custo_cripto), "guardado": round(acumulado_cripto, 2) if darf_cripto is None else 0.0},
             })
-    total_darf = sum(m["darf"]["valor"] for m in saida if m["darf"])
+    guias = [d for m in saida for d in darfs(m)]
+    total_darf = sum(d["valor"] for d in guias)
     avisos = [m["nota"] for m in movs if m.get("sintetico") and m.get("nota")] + list(r["avisos"])
     sem_taxa = sum(1 for m in movs if m["tipo"] in ("compra", "venda") and not m.get("sintetico") and not float(m.get("custos") or 0))
     if sem_taxa:
@@ -737,12 +798,17 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
                       ". A venda foi calculada como operação comum (15%), mas o imposto muda com o tipo: FII e Fiagro pagam 20%, "
                       "FI-Infra é isento e ETF de renda fixa tem o IR retido na fonte. Confira o tipo de cada um no informe da "
                       "corretora antes de declarar.")
+    de_fora = sorted({str(m.get("instituicao")).upper() for m in movs if str(m.get("instituicao") or "").upper().startswith(CORRETORAS_DE_FORA)
+                      and classificar(m["ticker"])["categoria"] == "cripto"})
+    if de_fora:
+        avisos.append(f"Cripto em {', '.join(de_fora)}: o app calcula como corretora no Brasil (isenção de R$ 35 mil por mês). Se a sua conta é "
+                      "no exterior, a regra é outra (Lei 14.754/2023: 15% na declaração anual, sem a isenção). Confira com a corretora.")
     return {
         "ok": True, "ano": ano, "anos": anos, "meses": saida,
-        "resumo": {"darf_total": round(total_darf, 2), "darfs": sum(1 for m in saida if m["darf"]),
-                   "darf_total_hoje": round(sum((m["darf"].get("atraso") or {}).get("total", m["darf"]["valor"]) for m in saida if m["darf"]), 2),
+        "resumo": {"darf_total": round(total_darf, 2), "darfs": len(guias),
+                   "darf_total_hoje": round(sum((d.get("atraso") or {}).get("total", d["valor"]) for d in guias), 2),
                    "abaixo_de_10_guardado": round(saida[-1]["acumulado_para_proximo"], 2) if saida else 0.0,
-                   "ganho_isento": round(sum(m["ganho_isento_acoes"] + m["ganho_isento_fi_infra"] for m in saida), 2),
+                   "ganho_isento": round(sum(m["ganho_isento_acoes"] + m["ganho_isento_fi_infra"] + m["cripto"]["ganho_isento"] for m in saida), 2),
                    "prejuizo_a_compensar": {k: round(v, 2) for k, v in prejuizo_no_ano.items()},
                    "irrf_sobra_para_declaracao": round(saida[-1]["irrf"]["saldo_a_compensar"], 2) if saida else 0.0},
         "avisos": avisos,
@@ -1080,13 +1146,15 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
         info = classificar(tk)
         a, b = pos_ant.get(tk, {"qtd": 0, "custo": 0}), pos_fim.get(tk, {"qtd": 0, "custo": 0})
         g = _bens(info["tipo"])
+        if info["tipo"] == "cripto":
+            g = ("08", "01", "Bitcoin (BTC)") if tk == "BTC" else ("08", "03", "Stablecoins") if tk in ("USDT", "USDC") else g
         n = nomes.get(tk, {})
         pm = b["custo"] / b["qtd"] if b["qtd"] else 0
         tipo_txt = {"acao": "ações", "unit": "units", "fii": "cotas do FII", "fiagro": "cotas do Fiagro", "etf": "cotas do ETF", "etf_rf": "cotas do ETF de renda fixa",
-                    "bdr": "BDRs", "fi_infra": "cotas do FI-Infra", "opcao": "opções"}.get(info["tipo"], "papéis")
+                    "bdr": "BDRs", "fi_infra": "cotas do FI-Infra", "opcao": "opções", "cripto": "unidades de"}.get(info["tipo"], "papéis")
         disc = (f"{b['qtd']:g} {tipo_txt} {tk}" + (f" de {n['nome']}" if n.get("nome") else "") +
                 ", custo médio de R$ " + f"{pm:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") +
-                ". Custódia na B3" + (f", corretora {' / '.join(corretoras_tk[tk])}" if corretoras_tk.get(tk) else "") + "."
+                (". Custódia" if info["tipo"] == "cripto" else ". Custódia na B3") + (f", corretora {' / '.join(corretoras_tk[tk])}" if corretoras_tk.get(tk) else "") + "."
                 if b["qtd"] else f"{tk}: posição zerada em {ano}.")
         bens.append({"ticker": tk, "tipo": info["tipo"], "grupo": g[0] if g else None, "codigo": g[1] if g else None,
                      "codigo_nome": g[2] if g else "Confira o grupo e o código no programa da Receita para este tipo de papel.",
@@ -1178,7 +1246,8 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
                       "da B3: se houve compras em datas diferentes, importe o extrato para a conta ficar exata.")
     # obrigatoriedade pela bolsa: vendas no ano acima de R$ 40 mil ou qualquer ganho tributável (o programa da Receita
     # pergunta por elas; as outras regras, como renda e patrimônio, o app não conhece)
-    vendas_ano = round(sum(v["valor_venda"] for v in r["vendas"] if v["data"][:4] == str(ano) and not v.get("evento_opcao")), 2)
+    vendas_ano = round(sum(v["valor_venda"] for v in r["vendas"] if v["data"][:4] == str(ano) and not v.get("evento_opcao")
+                           and v["categoria"] != "cripto"), 2)
     ganho_tributavel = any(c["base"] > 0 or (k == "day_trade" and c["resultado"] > 0)
                            for m in ap.get("meses", []) for k, c in m["categorias"].items())
     motivos = []
@@ -1197,7 +1266,8 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
         "rendimentos_isentos": {
             "dividendos": soma("dividendo_isento", "bruto"), "dividendos_irrf": soma("dividendo_isento", "irrf"),
             "rendimentos_fii_fiagro": soma("rendimento_isento"),
-            "ganho_acoes_ate_20mil": round(ganho_isento, 2), "ganho_fi_infra": round(infra, 2)},
+            "ganho_acoes_ate_20mil": round(ganho_isento, 2),
+            "ganho_cripto_ate_35mil": round(sum(m["cripto"]["ganho_isento"] for m in ap.get("meses", [])), 2), "ganho_fi_infra": round(infra, 2)},
         "tributacao_exclusiva": {"jcp_liquido": soma("jcp"), "jcp_irrf": soma("jcp", "irrf"), "jcp_bruto": soma("jcp", "bruto"),
                                  # ETF de renda fixa: resultado das vendas e distribuições, com o IR já retido pela administradora
                                  "etf_renda_fixa_resultado": round(sum(m.get("resultado_retido_na_fonte", 0) for m in ap.get("meses", [])), 2),
