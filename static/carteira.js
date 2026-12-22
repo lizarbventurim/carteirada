@@ -307,6 +307,7 @@
       <label class="fld" data-rf="mov"><span>Valor, em R$</span><input name="valor" type="number" step="any" min="0" inputmode="decimal" placeholder="1.000,00"></label>
       <label class="fld" data-rf="mov"><span>Data</span><input name="data" type="date" max="${hoje}" value="${hoje}"></label>
       <div class="lc-conta" id="lc-conta" data-rf="mov"></div>
+      <label class="fld fld-wide" data-rf="dados"><span>Valor que você aplicou, em R$ (só para corrigir)</span><input name="aplicado" data-testid="rf-aplicado" type="number" step="0.01" min="0" inputmode="decimal" value="${aplicado.toFixed(2)}"></label>
       <label class="fld fld-wide" data-rf="dados"><span>Indexador</span><select name="indexador">${[["", "Não informar"], ["SELIC", "Selic"], ["CDI", "% do CDI"], ["IPCA", "IPCA +"], ["PRE", "Prefixado"]].map(([v, t]) => `<option value="${v}" ${String(p.indexador || "").toUpperCase() === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label class="fld fld-wide" data-rf="dados"><span>Taxa ao ano (6,5 ou 110 para % do CDI)</span><input name="taxa_anual" type="number" step="any" inputmode="decimal" value="${p.taxa_anual ?? ""}"></label>
       <label class="fld" data-rf="dados"><span>Data da aplicação</span><input name="data_aplicacao" type="date" value="${e(p.data_aplicacao || "")}"></label>
@@ -337,7 +338,7 @@
       },
       aoEnviar: async (v, dlg) => {
         if (v.tipo === "dados") {
-          const r = await post("/api/ativos/editar", { id: v.id, quantidade: p.quantidade, preco_medio: p.preco_medio, indexador: v.indexador, taxa_anual: v.taxa_anual, data_aplicacao: v.data_aplicacao, data_vencimento: v.data_vencimento });
+          const r = await post("/api/ativos/editar", { id: v.id, quantidade: p.quantidade, preco_medio: v.aplicado === "" || Math.abs(Number(v.aplicado) - aplicado) < 0.005 ? p.preco_medio : Number(v.aplicado) / (Number(p.quantidade) || 1), corrigir_aplicado: true, indexador: v.indexador, taxa_anual: v.taxa_anual, data_aplicacao: v.data_aplicacao, data_vencimento: v.data_vencimento });
           if (!r.ok) { dlg.erro(r.erro || "Não deu para salvar."); return false; }
           window.toast?.(`Dados de ${p.ticker} salvos.`, "ok");
         } else {

@@ -111,6 +111,7 @@ from trading import (
     calcular_risco_operacao, enviar_ordem_virtual, encerrar_operacao_virtual,
     resumo_conta_virtual, criar_sessao_replay, estado_replay, avancar_replay,
 )
+import desfazer
 from alertas import (
     criar_regra_alerta, listar_regras_alertas, excluir_regra_alerta, avaliar_alertas,
     listar_alertas, marcar_alerta_lido,
@@ -590,6 +591,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json({"ok": True, "movimentacoes": listar_movimentacoes(tk), "corretoras": corretoras_usadas()})
         if p == "/api/celular":
             return self._send_json(self._celular())
+        if p == "/api/desfazer":
+            return self._send_json({"ok": True, "pontos": desfazer.listar()})
         if p == "/api/planejamento":
             import planejamento
             return self._send_json(planejamento.painel())
@@ -976,7 +979,7 @@ class Handler(BaseHTTPRequestHandler):
             if qtd <= 0 or pm < 0:
                 return self._send_json({"ok": False, "erro": "A quantidade precisa ser maior que zero."}, 400)
             with conectar() as conn:
-                atual = conn.execute("SELECT id, classe FROM ativos WHERE id = ?", (aid,)).fetchone()
+                atual = conn.execute("SELECT id, classe, ticker, quantidade, preco_medio FROM ativos WHERE id = ?", (aid,)).fetchone()
                 if not atual:
                     return self._send_json({"ok": False, "erro": "Essa posição não existe mais."}, 404)
                 conn.execute("UPDATE ativos SET quantidade = ?, preco_medio = ? WHERE id = ?", (qtd, pm, aid))
@@ -987,10 +990,14 @@ class Handler(BaseHTTPRequestHandler):
                             conn.execute(f"UPDATE ativos SET {campo} = ? WHERE id = ?", (v.upper() if campo == "indexador" else v, aid))
                     if str(body.get("taxa_anual") or "").strip() != "":
                         conn.execute("UPDATE ativos SET taxa_anual = ? WHERE id = ?", (float(str(body["taxa_anual"]).replace(",", ".")), aid))
+            if body.get("corrigir_aplicado") and atual["classe"] == "renda_fixa":
+                __import__("planejamento").corrigir_aplicado(atual["ticker"], float(atual["quantidade"] or 0) * float(atual["preco_medio"] or 0), qtd * pm)
             return self._send_json({"ok": True})
         if p == "/api/carteira/montar-do-extrato":
             from extrato_b3 import montar_carteira_do_livro
-            return self._send_json(montar_carteira_do_livro())
+            with desfazer.ponto("Montar a carteira com o extrato"):
+                res = montar_carteira_do_livro()
+            return self._send_json(res)
         if p == "/api/ativos/limpar-exemplos":
             with conectar() as conn:
                 conn.execute("DELETE FROM ativos WHERE exemplo = 1")
@@ -1119,13 +1126,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/b3":
             from extrato_b3 import importar_extrato_b3_base64
-            return self._send_json(importar_extrato_b3_base64(str(body.get("arquivo") or "")))
+            with desfazer.ponto("Importar extrato da B3"):
+                res = importar_extrato_b3_base64(str(body.get("arquivo") or ""))
+            return self._send_json(res)
         if p == "/api/movimentacoes/nubank":
             from extrato_nubank import importar_extrato_nubank_base64
-            return self._send_json(importar_extrato_nubank_base64(str(body.get("arquivo") or ""), confirmar=bool(body.get("confirmar")),
-                                                                  aplicados=body.get("aplicados") or {}))
+            with desfazer.ponto("Importar Nubank"):
+                res = importar_extrato_nubank_base64(str(body.get("arquivo") or ""), confirmar=bool(body.get("confirmar")),
+                                                     aplicados=body.get("aplicados") or {})
+            return self._send_json(res)
         if p == "/api/movimentacoes/csv":
-            return self._send_json(importar_movimentacoes_csv(str(body.get("csv") or "")))
+            with desfazer.ponto("Importar CSV"):
+                res = importar_movimentacoes_csv(str(body.get("csv") or ""))
+            return self._send_json(res)
+        if p == "/api/desfazer":
+            res = desfazer.voltar(str(body.get("id") or ""))
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/dividendos/proventos":
             return self._send_json(registrar_provento(
                 ticker=str(body.get("ticker") or ""),

@@ -1293,6 +1293,7 @@ document.querySelectorAll("#cal-escopo .f-pill").forEach((b) => b.addEventListen
 }));
 
 async function carregarMovimentacoesUI() {
+  carregarDesfazer();
   const r = await fetch("/api/movimentacoes");
   const d = await r.json();
   const box = document.getElementById("mov-lista-box");
@@ -1944,6 +1945,26 @@ document.getElementById("mov-b3-arquivo")?.addEventListener("change", async (e) 
     ${d.ignoradas.length ? `<details class="b3-ign"><summary>${d.ignoradas.reduce((a, x) => a + x.linhas, 0)} linhas ignoradas</summary><ul class="b3-lista">${d.ignoradas.map((x) => `<li>${esc(x.motivo)}: ${x.linhas}</li>`).join("")}</ul></details>` : ""}`;
   await carregarMovimentacoesUI();
   await carregarCalendarioDiv();
+});
+
+// Voltar atrás: as cópias que o app guarda antes de cada importação
+async function carregarDesfazer() {
+  const caixa = document.getElementById("mov-desfazer");
+  if (!caixa) return;
+  const d = await (await fetch("/api/desfazer")).json();
+  caixa.hidden = !d.pontos?.length;
+  document.getElementById("mov-desfazer-lista").innerHTML = (d.pontos || []).map((p) =>
+    `<li>${esc(p.quando)} · antes de: ${esc(p.rotulo)} <button type="button" class="link-btn" data-desfazer="${esc(p.id)}">voltar</button></li>`).join("");
+}
+
+document.getElementById("mov-desfazer")?.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-desfazer]");
+  if (!b) return;
+  if (!b.dataset.confirma) { b.dataset.confirma = "1"; b.textContent = "voltar mesmo?"; return; }
+  b.disabled = true;
+  const r = await (await fetch("/api/desfazer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.desfazer }) })).json();
+  window.toast?.(r.ok ? "Pronto: a carteira voltou para como estava." : r.erro || "Não deu para voltar.", r.ok ? "ok" : "erro");
+  await carregarMovimentacoesUI();
 });
 
 // Extrato de Custódia do Nubank: primeiro a prévia, e só grava quando a pessoa confirma

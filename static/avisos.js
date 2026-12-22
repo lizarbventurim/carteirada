@@ -15,6 +15,7 @@
     { g: "Preço", id: "preco_alvo", nome: "O preço chegou em um valor", campos: ["ticker", "valor"] },
     { g: "Preço", id: "variacao_dia", nome: "Subiu ou caiu forte no dia", campos: ["ticker", "pct"], pct: 3 },
     { g: "Minha carteira", id: "carteira_dia", nome: "A carteira mexeu no dia", campos: ["pct"], pct: 2 },
+    { g: "Minha carteira", id: "avisos_carteira", nome: "Vencimento, DARF e provento que caiu", campos: [] },
     { g: "Minha carteira", id: "noticia_carteira", nome: "Saiu notícia do que eu tenho", campos: ["ticker?"] },
     { g: "Proventos", id: "dividendo_anunciado", nome: "Anunciaram provento", campos: ["ticker?"] },
     { g: "Proventos", id: "data_com_proxima", nome: "A data-com está chegando", campos: ["ticker?"] },

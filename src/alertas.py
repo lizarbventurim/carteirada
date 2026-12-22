@@ -13,8 +13,8 @@ Suporta histórico, confirmação de leitura, deduplicação, cooldown e exclus�
 """
 import json
 import math
-from datetime import date, datetime, timezone, timedelta
-from db import conectar, agora_iso, hoje_iso
+from datetime import date, datetime, timedelta, timezone
+from db import conectar, agora_iso, hoje_iso, get_db_path
 from dividendos import calendario_proventos
 from padroes import executar_radar_tecnico
 from lobos_v2 import cruzar_lentes_empresa
@@ -30,7 +30,7 @@ TIPOS_ALERTAS_14 = {
     "volume", "rompimento", "noticia", "demonstracao",
 }
 # avisos em linguagem de investidor: preço chegou num valor, ativo ou carteira mexeu no dia, notícia do que eu tenho, clima de crise
-TIPOS_ALERTAS_SIMPLES = {"preco_alvo", "variacao_dia", "carteira_dia", "noticia_carteira", "crise"}
+TIPOS_ALERTAS_SIMPLES = {"preco_alvo", "variacao_dia", "carteira_dia", "noticia_carteira", "crise", "avisos_carteira"}
 TIPOS_ALERTAS_TODOS = TIPOS_ALERTAS_14 | TIPOS_ALERTAS_SIMPLES | {"regra_visual"}
 
 
@@ -626,6 +626,43 @@ def _avaliar_carteira_dia(reg: dict, db_path: str | None) -> bool:
                               "atencao", chave_extra=f"cart_{'up' if pct > 0 else 'down'}", db_path=db_path)
 
 
+def _avisos_carteira(regra_id: int | None, db_path: str | None, agora_dt: datetime | None = None) -> int:
+    """Renda fixa vencendo (ou vencida), DARF perto do vencimento e provento que caiu. Cada um avisa uma vez.
+    Sai como CARTEIRA para valer a opção de esconder valores no WhatsApp."""
+    import imposto
+    hoje = (agora_dt or datetime.now(BRT)).date()
+    dia = lambda iso: f"{iso[8:10]}/{iso[5:7]}"
+    avisos: list[tuple[str, str, str, str]] = []   # (título, mensagem, severidade, chave)
+    with conectar(db_path) as conn:
+        rf = conn.execute("SELECT ticker, data_vencimento FROM ativos WHERE classe = 'renda_fixa' AND COALESCE(data_vencimento, '') != ''").fetchall()
+        pagos = conn.execute(
+            "SELECT id, ticker, data_pagamento, valor_liquido FROM proventos WHERE status != 'CANCELADO' AND status_pagamento = 'PAGAMENTO_CONFIRMADO' "
+            "AND valor_liquido > 0 AND data_pagamento BETWEEN ? AND ? AND UPPER(ticker) IN (SELECT UPPER(ticker) FROM ativos)",
+            ((hoje - timedelta(days=3)).isoformat(), hoje.isoformat())).fetchall()
+    for r in rf:
+        try:
+            faltam = (date.fromisoformat(r["data_vencimento"][:10]) - hoje).days
+        except ValueError:
+            continue
+        if faltam > 30:
+            continue
+        titulo = f"{r['ticker']} venceu" if faltam < 0 else f"{r['ticker']} vence hoje" if faltam == 0 else f"{r['ticker']} vence em {faltam} dias"
+        avisos.append((titulo, f"Vencimento em {dia(r['data_vencimento'])}. Decida para onde vai o dinheiro.", "atencao",
+                       f"venc_{r['ticker']}_{r['data_vencimento']}_{'dia' if faltam <= 0 else 'antes'}"))
+    # o imposto é apurado sobre o banco em uso; avaliando outro banco, fica sem DARF
+    anos = (hoje.year - 1, hoje.year) if db_path in (None, get_db_path()) else ()
+    for ano in anos:   # o DARF de dezembro vence em janeiro
+        for m in imposto.apurar(ano, hoje=hoje).get("meses") or []:
+            d = m.get("darf")
+            if d and 0 <= (date.fromisoformat(d["vencimento"]) - hoje).days <= 10:
+                avisos.append((f"DARF vence em {dia(d['vencimento'])}", f"Imposto de {_reais(d['valor'])} sobre as vendas de {m['mes'][5:]}/{m['mes'][:4]}. "
+                               "Se já pagou, ignore.", "atencao", f"darf_{m['mes']}"))
+    for p in pagos:
+        avisos.append((f"Provento de {p['ticker']} caiu", f"{_reais(p['valor_liquido'])} com pagamento em {dia(p['data_pagamento'])}.", "info", f"pago_{p['id']}"))
+    return sum(_registrar_disparo(regra_id, "avisos_carteira", "CARTEIRA", t, msg, sev, chave_extra=chave, db_path=db_path, uma_vez=True)
+               for t, msg, sev, chave in avisos)
+
+
 def _avaliar_noticia_carteira(reg: dict, db_path: str | None) -> bool:
     """Saiu notícia de um ativo que a pessoa tem (ou do ativo escolhido)."""
     tk = reg["ticker"]
@@ -844,7 +881,12 @@ def avaliar_alertas(db_path: str | None = None, agora_dt: datetime | None = None
         "carteira_dia": lambda r: _avaliar_carteira_dia(r, db_path),
         "noticia_carteira": lambda r: _avaliar_noticia_carteira(r, db_path),
         "crise": lambda r: _avaliar_crise(r, db_path),
+        "avisos_carteira": lambda r: _avisos_carteira(r["id"], db_path, agora_dt) > 0,
     }
+
+    # sem regra para escolher o canal, estes aparecem só no app (e no widget), como os do calendário
+    if not any(r["tipo"] == "avisos_carteira" for r in regras):
+        novos += _avisos_carteira(None, db_path, agora_dt)
 
     suprimidos_silencio = 0
     for reg in regras:
